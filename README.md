@@ -2,7 +2,11 @@
 <h1 align="center">Katana</h1>
 <p align="center"><b>Ferramentas afiadas para quem joga e faz call no PC.</b><br>Gratuito, em português e de código aberto.</p>
 
-> 🚧 **Em desenvolvimento (v0.1).** Microfone Limpo e Replay de Áudio já funcionam; falta empacotar o instalador (.exe).
+## ⬇️ Baixar
+
+Pegue o **`Katana-v0.1.0-windows.zip`** na página de [Releases](https://github.com/samurai-rj/Katana/releases), extraia a pasta e abra **`Katana.exe`**. Não precisa instalar Python nem nada.
+
+> Se o Windows mostrar "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**. Acontece com todo programa novo sem certificado pago; o código está todo aqui e o SHA-256 de cada arquivo está no Release.
 
 ## O que é
 
@@ -56,6 +60,16 @@ O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**,
 - **Tudo volta atrás.** Desligou o módulo, o PC fica como era.
 - **Sem administrador** para as ferramentas do dia a dia.
 - **Nada sai do seu PC.** Sem conta, sem coleta de dados.
+
+## Gerar o .exe
+
+```
+.venv\Scripts\pip install pyinstaller
+.venv\Scripts\pyinstaller build\katana.spec --noconfirm --distpath dist --workpath build\work
+dist\Katana\Katana.exe --selftest resultado.json
+```
+
+O `--selftest` confere dentro do `.exe` se cada peça veio junto (interface, RNNoise, PortAudio, MP3, captura do PC, atalho e o processo do replay). `tests\exe_run.py` abre o `.exe` de verdade com os dois módulos ligados, sem tocar som.
 
 ## Rodar a partir do código
 

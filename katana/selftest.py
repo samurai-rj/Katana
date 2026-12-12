@@ -1,0 +1,121 @@
+"""Autoteste do programa empacotado: Katana.exe --selftest resultado.json
+
+Confere se cada peça que o PyInstaller precisa levar junto veio mesmo (DLLs, interface, worker).
+Não abre janela, não toca nem grava som de verdade (o replay usa bipes sintéticos).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+
+_OUT: Path | None = None
+
+
+def _check(results: dict, name: str, fn) -> None:
+    if _OUT:   # progresso parcial: se travar, dá para ver em qual passo
+        _OUT.write_text(json.dumps({"running": name, "done": results}, ensure_ascii=False, indent=2), encoding="utf-8")
+    t0 = time.perf_counter()
+    try:
+        detail = fn()
+        results[name] = {"ok": True, "detail": detail, "ms": round((time.perf_counter() - t0) * 1000)}
+    except Exception as e:  # noqa: BLE001
+        results[name] = {"ok": False, "detail": f"{e.__class__.__name__}: {e}",
+                         "trace": traceback.format_exc()[-800:]}
+
+
+def run(out: str) -> int:
+    global _OUT
+    from . import __version__
+    from .core import paths
+    _OUT = Path(out)
+    r: dict = {}
+
+    _check(r, "interface", lambda: [p.name for p in paths.UI.iterdir()] and
+           all((paths.UI / f).exists() for f in ("index.html", "app.js", "app.css")))
+    _check(r, "icone", lambda: (paths.ASSETS / "katana.ico").exists())
+
+    def webview_ok():
+        import webview  # noqa: F401
+        import clr_loader  # noqa: F401
+        from webview.platforms import winforms  # noqa: F401  (carrega o .NET/WebView2)
+        return "pywebview + WinForms ok"
+    _check(r, "janela (pywebview/.NET)", webview_ok)
+
+    def rnnoise_ok():
+        from .modules.clean_mic import dsp, rnnoise
+        if rnnoise.load() is None:
+            raise RuntimeError(rnnoise.error())
+        c = dsp.Chain()
+        import numpy as np
+        y = c.process(np.zeros(480, np.float32))
+        return f"rnnoise ok, cadeia ok ({len(y)} amostras)"
+    _check(r, "RNNoise + filtros", rnnoise_ok)
+
+    def sd_ok():
+        from .core import audio
+        return {"mics": len(audio.list_mics()), "vb_cable": audio.has_cable()}
+    _check(r, "áudio (sounddevice/PortAudio)", sd_ok)
+
+    def mp3_ok():
+        import numpy as np
+        import soundfile as sf
+        p = Path(tempfile.mkdtemp()) / "t.mp3"
+        sf.write(p, np.zeros((4800, 2), np.float32), 48000, format="MP3", subtype="MPEG_LAYER_III")
+        n = p.stat().st_size
+        p.unlink()
+        return f"mp3 ok ({n} bytes)"
+    _check(r, "MP3 (libsndfile)", mp3_ok)
+
+    def soundcard_ok():
+        import warnings
+        warnings.filterwarnings("ignore")
+        import soundcard as sc
+        return sc.default_speaker().name
+    _check(r, "captura do som do PC (soundcard)", soundcard_ok)
+
+    def hotkey_ok():
+        from .core.hotkeys import hotkeys
+        hid = hotkeys.register("ctrl+alt+f11", lambda: None)
+        hotkeys.unregister(hid)
+        return "RegisterHotKey ok"
+    _check(r, "atalho global", hotkey_ok)
+
+    def worker_ok():
+        env = dict(os.environ, KATANA_REPLAY_FAKE="1")
+        cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else [sys.executable, "-m", "katana", "--worker", "replay"]
+        p = subprocess.Popen(cmd, cwd=str(paths.ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL,   # no .exe sem console não há stderr para herdar
+                             text=True, bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            p.stdin.write("mic x\n"); p.stdin.flush()
+            time.sleep(2.0)
+            f = Path(tempfile.mkdtemp()) / "replay.mp3"
+            p.stdin.write(f"dump 1 1 1.00 {f}\n"); p.stdin.flush()
+            end = time.time() + 15
+            while time.time() < end:
+                line = p.stdout.readline().strip()
+                if line.startswith(("ok ", "err")):
+                    break
+            if not line.startswith("ok ") or not f.exists():
+                raise RuntimeError(f"worker respondeu: {line!r}")
+            size = f.stat().st_size
+            f.unlink()
+            return f"worker ok: {line} ({size} bytes)"
+        finally:
+            try:
+                p.stdin.write("quit\n"); p.stdin.flush(); p.wait(3)
+            except Exception:
+                p.kill()
+    _check(r, "worker do replay", worker_ok)
+
+    summary = {"version": __version__, "frozen": paths.FROZEN, "exe": sys.executable,
+               "ok": all(v["ok"] for v in r.values()), "checks": r}
+    Path(out).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0 if summary["ok"] else 1

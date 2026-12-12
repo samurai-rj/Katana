@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 build/*
 !build/katana.spec
+!build/launcher.py
+!build/version.txt
 dist/
 *.zip
 _dsp_out/
