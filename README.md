@@ -16,7 +16,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 |---|---|
 | 🎙️ **Microfone Limpo**: tira o barulho de fundo e nivela a voz para o Discord e os jogos, com qualquer placa de vídeo | ✅ pronto |
 | ⏪ **Replay de Áudio**: um atalho salva os últimos 15 s a 2 min do som do PC (e da sua voz) em MP3 | ✅ pronto |
-| 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo e a sua voz em faixas separadas | ✅ pronto (biblioteca e editor em breve) |
+| 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo e a sua voz em faixas separadas | ✅ pronto |
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 🎮 Modo Jogo, Overlay de FPS, Faxina honesta | planejado |
 
@@ -60,7 +60,9 @@ O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**,
 Aconteceu algo bom no jogo? Aperte **Ctrl + Alt + F9** e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
 
 - Salva **15 s, 30 s, 1 min ou 2 min**, em 1080p, a **60 ou 30 quadros por segundo**.
-- O som vem em **faixas separadas**: *Tudo junto* (a que qualquer player toca), *Jogo*, *Outros sons* (Discord, música...) e *Microfone*. O editor para cortar e desligar faixas vem na próxima etapa.
+- O som vem em **faixas separadas**: *Tudo junto* (a que qualquer player toca), *Jogo*, *Outros sons* (Discord, música...) e *Microfone*.
+- **Biblioteca** (página *Clipes*): miniaturas, player dentro do Katana, renomear, mostrar na pasta e apagar (vai para a Lixeira).
+- **Editor**: arraste as alças vermelhas (ou *Começo aqui* / *Fim aqui*, teclas I e O), ligue/desligue faixas ouvindo a prévia e salve. Sai um clipe **novo**; o original não muda. Um clipe de 30 s em 1080p60 fica pronto em ~5 s numa GTX 1070.
 - A faixa *Jogo* é o som só do programa que está em **tela cheia**, pego pela captura por programa do Windows 10/11, sem injetar nada no jogo (sem risco com anti-cheat). Sem jogo em tela cheia, vem uma faixa *Som do PC* no lugar de *Jogo* + *Outros sons*.
 - **Volume automático** (pode desligar): cada faixa é ajustada por inteiro ao salvar, até +40 dB. Ajuda em PCs onde o Windows entrega o som do jogo bem mais baixo do que você ouve (comum em fones USB com software próprio, como o Xear). Dica: volume alto dentro do jogo e mais baixo no fone deixa o som do jogo melhor em qualquer gravação.
 - Alguns jogos ficam mudos quando você dá Alt+Tab; esse trecho também fica mudo no clipe.
