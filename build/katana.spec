@@ -31,6 +31,12 @@ a = Analysis(
               "webview.platforms.qt", "webview.platforms.gtk", "webview.platforms.cef", "PyInstaller"],
     noarchive=False,
 )
+# bibliotecas de Mac/Linux que alguns pacotes trazem junto (ex.: libportaudio.dylib do sounddevice):
+# nunca são usadas no Windows e fazem o VirusTotal marcar "contains-macho"
+_foreign = (".dylib", ".so")
+a.datas = [d for d in a.datas if not d[0].lower().endswith(_foreign) and ".so." not in d[0].lower()]
+a.binaries = [b for b in a.binaries if not b[0].lower().endswith(_foreign)]
+
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
