@@ -1,0 +1,77 @@
+"""Tira prints das páginas da janela (para revisar o visual e para o README).
+
+Rode com:  .venv\\Scripts\\python.exe tests\\screens.py [pasta_saida]
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs"
+TMP = Path(tempfile.mkdtemp(prefix="katana-shots-"))
+os.environ["KATANA_DATA"] = str(TMP / "data")
+os.environ["KATANA_STARTUP_DIR"] = str(TMP / "startup")
+os.environ.setdefault("KATANA_DEV", "0")
+sys.path.insert(0, str(ROOT))
+
+import win32con  # noqa: E402
+import win32gui  # noqa: E402
+from PIL import ImageGrab  # noqa: E402
+
+from katana import app as kapp  # noqa: E402
+from katana.core import logs, single  # noqa: E402
+
+
+def grab(app, name):
+    h = None
+
+    def cb(x, _):
+        nonlocal h
+        if win32gui.GetWindowText(x) == "Katana" and win32gui.GetClassName(x).startswith("WindowsForms"):
+            h = x
+    win32gui.EnumWindows(cb, None)
+    win32gui.ShowWindow(h, win32con.SW_RESTORE)
+    try:
+        win32gui.SetForegroundWindow(h)
+    except Exception:
+        pass
+    time.sleep(0.6)
+    # área cliente (sem a barra de título)
+    l, t, r, b = win32gui.GetClientRect(h)
+    x, y = win32gui.ClientToScreen(h, (0, 0))
+    img = ImageGrab.grab((x, y, x + r, y + b), all_screens=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    img.save(OUT / f"{name}.png", optimize=True)
+    print("salvo", OUT / f"{name}.png", img.size)
+
+
+def driver(app):
+    try:
+        for _ in range(150):
+            if app.loaded:
+                break
+            time.sleep(0.1)
+        time.sleep(0.8)
+        js = app.window.evaluate_js
+        if "demo" in app.registry.modules:
+            app.registry.set_enabled("demo", True)
+            time.sleep(1.5)
+        grab(app, "katana-modulos")
+        js("document.querySelector('[data-page=settings]').click()")
+        grab(app, "katana-config")
+        js("document.querySelector('[data-page=about]').click()")
+        grab(app, "katana-sobre")
+    finally:
+        app.quit()
+
+
+logs.setup()
+assert single.acquire(), "feche o Katana antes"
+a = kapp.App(tray_only=False)
+a._after_start = lambda: threading.Thread(target=driver, args=(a,), daemon=True).start()
+a.run()

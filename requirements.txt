@@ -1,0 +1,5 @@
+# Katana v0.1 (testado no Python 3.15 / Windows 11)
+pywebview==6.2.1
+pystray==0.19.5
+pillow==13.0.0
+pywin32==312

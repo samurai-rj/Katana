@@ -1,0 +1,71 @@
+"""Ícone perto do relógio: abrir a janela, ligar/desligar módulos, iniciar com o Windows, sair."""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import TYPE_CHECKING
+
+import pystray
+
+from . import brand, startup
+
+if TYPE_CHECKING:
+    from ..app import App
+
+log = logging.getLogger("katana.tray")
+
+
+class Tray:
+    def __init__(self, app: "App") -> None:
+        self.app = app
+        self.icon = pystray.Icon("katana", brand.icon(64), "Katana", pystray.Menu(self._items))
+
+    def _items(self):
+        yield pystray.MenuItem("Abrir Katana", lambda: self.app.show(), default=True)
+        yield pystray.Menu.SEPARATOR
+        for m in self.app.registry.modules.values():
+            if not m.ready:
+                continue
+            yield pystray.MenuItem(m.name, self._toggle(m.id),
+                                   checked=lambda _, mid=m.id: self.app.registry.modules[mid].running)
+        yield pystray.Menu.SEPARATOR
+        yield pystray.MenuItem("Iniciar com o Windows", lambda: self.app.set_startup(not startup.is_enabled()),
+                               checked=lambda _: startup.is_enabled())
+        yield pystray.MenuItem("Sair", lambda: self.app.quit())
+
+    def _toggle(self, mid: str):
+        def go():
+            m = self.app.registry.modules[mid]
+            self.app.registry.set_enabled(mid, not m.running)
+        return go
+
+    def refresh(self) -> None:
+        mods = self.app.registry.modules.values()
+        on = [m.name for m in mods if m.running]
+        err = any(m.error for m in mods)
+        title = "Katana — " + (", ".join(on) if on else "nada ligado")
+        if err:
+            title += " (erro)"
+        try:
+            self.icon.title = title[:120]
+            self.icon.update_menu()
+        except Exception:
+            pass
+
+    def notify(self, text: str) -> None:
+        try:
+            self.icon.notify(text, "Katana")
+        except Exception:
+            log.debug("notificação falhou", exc_info=True)
+
+    def start(self) -> None:
+        def setup(icon):
+            icon.visible = True
+            self.refresh()
+        threading.Thread(target=self.icon.run, args=(setup,), name="tray", daemon=True).start()
+
+    def stop(self) -> None:
+        try:
+            self.icon.stop()
+        except Exception:
+            pass

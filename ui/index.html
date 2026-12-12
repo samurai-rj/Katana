@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Katana</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside id="side">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
+      <path d="M21 43 L35 29 L46.5 18.5 L53.5 11" stroke="#e2e5ea" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+      <path d="M51.5 10 L56.5 7.5 L54.5 13.5 Z" fill="#e2e5ea"/>
+      <path d="M14.5 37.5 L26.5 49.5" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/>
+      <path d="M20 44 L8.5 55.5" stroke="var(--red)" stroke-width="6.5" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <b>KATANA</b>
+      <small id="ver">v—</small>
+    </div>
+  </div>
+
+  <nav id="nav">
+    <button data-page="modules" class="on"><i data-icon="grid"></i>Módulos</button>
+    <button data-page="settings"><i data-icon="gear"></i>Configurações</button>
+    <button data-page="about"><i data-icon="info"></i>Sobre</button>
+  </nav>
+
+  <div class="side-foot">
+    <button id="btn-hide" class="ghost">Esconder na bandeja</button>
+    <button id="btn-quit" class="ghost danger">Sair do Katana</button>
+  </div>
+</aside>
+
+<main>
+  <!-- MÓDULOS -->
+  <section class="page on" id="page-modules">
+    <header>
+      <h1>Módulos</h1>
+      <p>Cada ferramenta liga e desliga sozinha. O que você deixar ligado volta ligado na próxima vez.</p>
+    </header>
+    <div id="mods" class="mods"></div>
+  </section>
+
+  <!-- CONFIGURAÇÕES -->
+  <section class="page" id="page-settings">
+    <header>
+      <h1>Configurações</h1>
+      <p>Como o Katana se comporta no seu PC.</p>
+    </header>
+    <div class="rows">
+      <label class="row">
+        <div><b>Iniciar com o Windows</b><small>Abre escondido, só o ícone perto do relógio.</small></div>
+        <span class="switch"><input type="checkbox" id="set-startup"><i></i></span>
+      </label>
+      <label class="row">
+        <div><b>Mostrar esta janela ao abrir</b><small>Quando você abre o Katana pelo atalho.</small></div>
+        <span class="switch"><input type="checkbox" id="set-open"><i></i></span>
+      </label>
+      <div class="row">
+        <div><b>Pasta de dados</b><small id="data-path">—</small></div>
+        <div class="btns">
+          <button class="btn" data-open="data">Abrir pasta</button>
+          <button class="btn" data-open="log">Ver log</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SOBRE -->
+  <section class="page" id="page-about">
+    <header>
+      <h1>Sobre o Katana</h1>
+      <p>Ferramentas afiadas para quem joga e faz call no PC. Gratuito e de código aberto.</p>
+    </header>
+    <div class="about">
+      <h2>Regras da casa</h2>
+      <ul class="rules">
+        <li><b>Não desliga sua proteção.</b> Defender, Firewall, Windows Update e UAC ficam como estão.</li>
+        <li><b>Nada de mágica.</b> Só faz o que dá para medir e mostrar.</li>
+        <li><b>Tudo volta atrás.</b> Desligou o módulo, o PC fica como era.</li>
+        <li><b>Sem administrador</b> para as ferramentas do dia a dia.</li>
+        <li><b>Nada sai do seu PC.</b> Sem conta, sem coleta de dados.</li>
+      </ul>
+      <p class="links">
+        <a href="#" data-url="https://github.com/samurai-rj">github.com/samurai-rj</a>
+      </p>
+      <p class="credit">Feito por <b>Samurai</b>.</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

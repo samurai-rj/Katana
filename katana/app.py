@@ -1,0 +1,193 @@
+"""Orquestra tudo: config, módulos, bandeja e janela (pywebview)."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import threading
+
+import webview
+
+from . import APP_NAME, __version__
+from .core import logs, paths, single, startup
+from .core.config import Config
+from .core.modules import Registry
+from .core.tray import Tray
+from .modules import ALL
+
+log = logging.getLogger("katana")
+DEV = os.environ.get("KATANA_DEV") == "1"
+
+
+class Api:
+    """Tudo que a interface (ui/app.js) pode chamar via window.pywebview.api.*
+
+    Atributos públicos viram parte da API: por isso o App fica em _app.
+    """
+
+    def __init__(self, app: "App") -> None:
+        self._app = app
+
+    def get_state(self) -> dict:
+        return self._app.state()
+
+    def set_module(self, mid: str, on: bool) -> dict:
+        self._app.registry.set_enabled(mid, bool(on))
+        return self._app.state()
+
+    def set_module_setting(self, mid: str, key: str, value) -> dict:
+        self._app.registry.set_setting(mid, key, value)
+        return self._app.state()
+
+    def set_startup(self, on: bool) -> dict:
+        self._app.set_startup(bool(on))
+        return self._app.state()
+
+    def set_open_on_start(self, on: bool) -> dict:
+        self._app.config["app"]["open_on_start"] = bool(on)
+        self._app.config.save()
+        return self._app.state()
+
+    def open_path(self, which: str) -> None:
+        target = {"data": paths.DATA, "log": logs.LOG_FILE}.get(which)
+        if target and target.exists():
+            os.startfile(target)
+
+    def open_url(self, url: str) -> None:
+        if isinstance(url, str) and url.startswith("https://"):
+            os.startfile(url)
+
+    def hide(self) -> None:
+        self._app.hide()
+
+    def quit(self) -> None:
+        threading.Thread(target=self._app.quit, daemon=True).start()
+
+
+class App:
+    def __init__(self, tray_only: bool) -> None:
+        self.config = Config()
+        self.registry = Registry(self.config, ALL)
+        self.tray = Tray(self)
+        self.quitting = False
+        self.loaded = False
+        self._push_pending = False
+        self._push_lock = threading.Lock()
+
+        appcfg = self.config["app"]
+        visible = appcfg["first_run"] or (not tray_only and appcfg["open_on_start"])
+        self.window = webview.create_window(
+            APP_NAME, url=str(paths.UI / "index.html"), js_api=Api(self),
+            width=980, height=660, min_size=(800, 560), hidden=not visible,
+            background_color="#0e0f11", text_select=False,
+        )
+        self.window.events.closing += self._on_closing
+        self.window.events.loaded += self._on_loaded
+        self.registry.on_change(self._changed)
+        self._hint_shown = not appcfg["first_run"]
+        appcfg["first_run"] = False
+        self.config.save()
+
+    # ------------------------------------------------------------ estado
+    def state(self) -> dict:
+        return {
+            "version": __version__,
+            "dev": DEV,
+            "modules": self.registry.snapshot(),
+            "app": {
+                "startup": startup.is_enabled(),
+                "open_on_start": bool(self.config["app"]["open_on_start"]),
+            },
+            "paths": {"data": str(paths.DATA)},
+        }
+
+    def _changed(self) -> None:
+        self.tray.refresh()
+        self.push()
+
+    def push(self) -> None:
+        """Manda o estado novo para a janela (agrupa várias mudanças seguidas)."""
+        if not self.loaded or self.quitting:
+            return
+        with self._push_lock:
+            if self._push_pending:
+                return
+            self._push_pending = True
+
+        def go():
+            with self._push_lock:
+                self._push_pending = False
+            try:
+                self.window.evaluate_js(f"window.katana && katana.render({json.dumps(self.state())})")
+            except Exception:
+                log.debug("push falhou", exc_info=True)
+
+        threading.Timer(0.05, go).start()
+
+    # ------------------------------------------------------------ janela
+    def _on_loaded(self) -> None:
+        self.loaded = True
+
+    def _on_closing(self):
+        if self.quitting:
+            return True
+        self.hide()
+        return False  # fechar = esconder; o Katana continua na bandeja
+
+    def show(self) -> None:
+        try:
+            self.window.show()
+            self.window.restore()
+        except Exception:
+            log.debug("show falhou", exc_info=True)
+
+    def hide(self) -> None:
+        self.window.hide()
+        if not self._hint_shown:
+            self._hint_shown = True
+            self.tray.notify("O Katana continua rodando aqui. Para fechar de vez: botão direito → Sair.")
+
+    def set_startup(self, on: bool) -> None:
+        try:
+            startup.set_enabled(on)
+        except Exception:
+            log.exception("não consegui mudar o início com o Windows")
+        self.tray.refresh()
+        self.push()
+
+    def quit(self) -> None:
+        if self.quitting:
+            return
+        self.quitting = True
+        log.info("saindo")
+        self.registry.stop_all()
+        self.config.flush()
+        self.tray.stop()
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ ciclo de vida
+    def _after_start(self) -> None:
+        self.registry.start_saved()
+
+    def run(self) -> None:
+        single.on_show_request(self.show)
+        self.tray.start()
+        webview.start(self._after_start, debug=DEV, private_mode=True)
+        # a janela fechou (Sair): garante que tudo parou
+        self.quit()
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    logs.setup()
+    if not single.acquire():
+        log.info("já estava aberto; pedi para a outra instância aparecer")
+        return 0
+    log.info("Katana %s iniciando (%s)", __version__, "empacotado" if paths.FROZEN else "código-fonte")
+    App(tray_only="--tray" in argv).run()
+    log.info("encerrado")
+    return 0
