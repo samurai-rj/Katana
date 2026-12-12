@@ -20,7 +20,9 @@ os.environ["KATANA_DATA"] = str(TMP / "data")
 os.environ["KATANA_STARTUP_DIR"] = str(TMP / "startup")
 os.environ["KATANA_DEV"] = "1"
 os.environ["KATANA_NULL_OUT"] = "1"
-os.environ["KATANA_INSTANCE"] = "-test"    # não conflita com um Katana de verdade aberto   # Microfone Limpo processa o mic mas não toca no VB-Cable nem no fone
+os.environ["KATANA_INSTANCE"] = "-test"    # não conflita com um Katana de verdade aberto
+os.environ["KATANA_REPLAY_FAKE"] = "1"     # Replay grava bipes sintéticos, nunca o som de verdade
+os.environ["KATANA_REPLAYS"] = str(TMP / "replays")   # Microfone Limpo processa o mic mas não toca no VB-Cable nem no fone
 sys.path.insert(0, str(ROOT))
 
 import win32con  # noqa: E402
@@ -77,7 +79,7 @@ def driver(app: kapp.App) -> None:
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v0.1"), ver)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
-        check("só o Replay aparece como 'em breve'", soon == 1, str(soon))
+        check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 
         # ---------------- Microfone Limpo (modo sem saída)
         from katana.core import audio
@@ -115,6 +117,36 @@ def driver(app: kapp.App) -> None:
         js_call(app, "window.pywebview.api.set_module('clean_mic', false)")
         check("Microfone Limpo desliga e solta o mic",
               not cm.running and cm.pipe is None and js(app, f"{card}.querySelector('.live').hidden"))
+
+        # ---------------- Replay de Áudio (bipes sintéticos)
+        from katana.core import paths as kpaths
+        from katana.core.hotkeys import hotkeys
+        rp = app.registry.modules["replay"]
+        rcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent.includes('Replay'))"
+        js_call(app, "window.pywebview.api.set_module_setting('replay', 'beep', false)")
+        blocker = hotkeys.register("ctrl+alt+f10", lambda: None)   # finge que outro programa pegou o padrão
+        js_call(app, "window.pywebview.api.set_module('replay', true)")
+        hotkeys.unregister(blocker)
+        check("Replay liga (atalho registrado + captura)", rp.running and rp._hid and rp.proc.poll() is None, rp.error or "")
+        st = wait(lambda: "Ctrl + Alt + F9" in (js(app, f"{rcard}.querySelector('.st').textContent") or "") and
+                  js(app, f"{rcard}.querySelector('.st').textContent"), 3)
+        check("padrão ocupado: pega o próximo livre e mostra", rp.combo == "ctrl+alt+f9" and st, st)
+        check("medidor de memória enchendo", wait(lambda: (js(app, f"{rcard}.querySelector('.meter.mem b')?.textContent") or "").startswith(("2/", "3/", "4/")), 6),
+              js(app, f"{rcard}.querySelector('.meter.mem b')?.textContent"))
+        hotkeys.simulate(rp._hid)
+        check("atalho salva um MP3", wait(lambda: list(kpaths.REPLAYS.glob("*.mp3")), 10), str(list(kpaths.REPLAYS.glob("*"))))
+        check("status mostra 'Salvo às'", wait(lambda: "Salvo às" in (js(app, f"{rcard}.querySelector('.st').textContent") or ""), 4))
+        js_call(app, "window.pywebview.api.set_module_setting('replay', 'hotkey', 'ctrl+alt+f12')")
+        old_ok = rp.combo == "ctrl+alt+f12"
+        js_call(app, "window.pywebview.api.set_module_setting('replay', 'save_now', true)")
+        n = wait(lambda: len(list(kpaths.REPLAYS.glob("*.mp3"))) >= 2, 8)
+        check("trocar atalho e botão 'Salvar agora' funcionam", old_ok and n,
+              f"atalho={rp.combo} arquivos={[p.name for p in kpaths.REPLAYS.glob('*')]} erro={rp.save_error}")
+        pid = rp.proc.pid
+        rp.proc.kill()
+        check("captura reabre sozinha se cair", wait(lambda: rp.proc and rp.proc.pid != pid and rp.proc.poll() is None, 8))
+        js_call(app, "window.pywebview.api.set_module('replay', false)")
+        check("Replay desliga e solta o atalho", not rp.running and rp._hid is None and rp.proc is None)
 
         # liga o módulo de teste pela interface
         js_call(app, "window.pywebview.api.set_module('demo', true)")

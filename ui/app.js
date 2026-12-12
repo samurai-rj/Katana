@@ -98,6 +98,12 @@ function makeField(mid, f) {
   } else if (f.type === "select") {
     el.innerHTML = '<span class="lab"></span><select></select>';
     $("select", el).addEventListener("change", (e) => send(e.target.value));
+  } else if (f.type === "button") {
+    el.innerHTML = '<button class="btn small"><span class="lab"></span></button>';
+    $("button", el).addEventListener("click", (e) => {
+      e.preventDefault();
+      send(true);
+    });
   }
   $(".lab", el).textContent = f.label;
   return el;
@@ -165,6 +171,24 @@ const LIVE = {
     gr.textContent = d.bypass ? "COMPARANDO: SOM ORIGINAL" : d.gr > 0.5 ? `COMPRESSÃO −${d.gr.toFixed(0)} dB` : "";
     gr.hidden = !gr.textContent;
   },
+};
+
+LIVE.replay = function (box, d) {
+  if (!box.dataset.ready) {
+    box.dataset.ready = 1;
+    box.innerHTML = meterRow("SOM DO PC") + meterRow("SUA VOZ") +
+      '<div class="meter mem"><span>MEMÓRIA</span><div class="bar"><i></i></div><b>—</b></div>';
+  }
+  const rows = $$(".meter", box);
+  [[rows[0], d.pc], [rows[1], d.mic]].forEach(([r, v]) => {
+    $(".bar i", r).style.width = pct(v) + "%";
+    $("b", r).textContent = v <= -119 ? "—" : `${Math.round(v)} dB`;
+  });
+  rows[1].classList.toggle("off", !d.with_mic);
+  if (!d.with_mic) $("b", rows[1]).textContent = "fora";
+  const full = Math.min(d.buf, d.secs);
+  $(".bar i", rows[2]).style.width = (full / d.secs) * 100 + "%";
+  $("b", rows[2]).textContent = `${Math.floor(full)}/${d.secs} s`;
 };
 
 function live(data) {

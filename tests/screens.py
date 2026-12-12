@@ -72,7 +72,12 @@ def driver(app):
                 cm.status = lambda: ("Ligado · Natural", "ok")
             app.registry.set_enabled("clean_mic", True)
             time.sleep(1.5)
+        if os.environ.get("KATANA_REPLAY_FAKE") == "1":   # bipes sintéticos, nunca o som de verdade
+            app.registry.set_enabled("replay", True)
+            time.sleep(3)
         grab(app, "katana-modulos")
+        js("document.querySelector('.content, main')?.scrollBy(0, 2000); window.scrollBy(0, 2000)")
+        grab(app, "katana-modulos-2")
         js("document.querySelector('[data-page=settings]').click()")
         grab(app, "katana-config")
         js("document.querySelector('[data-page=about]').click()")

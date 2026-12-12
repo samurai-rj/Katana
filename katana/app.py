@@ -11,7 +11,7 @@ import time
 import webview
 
 from . import APP_NAME, __version__
-from .core import logs, paths, single, startup
+from .core import logs, notify, paths, single, startup
 from .core.config import Config
 from .core.modules import Registry
 from .core.tray import Tray
@@ -71,6 +71,7 @@ class App:
         self.config = Config()
         self.registry = Registry(self.config, ALL)
         self.tray = Tray(self)
+        notify.set_handler(self.tray.notify)
         self.quitting = False
         self.loaded = False
         self._push_pending = False

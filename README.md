@@ -2,7 +2,7 @@
 <h1 align="center">Katana</h1>
 <p align="center"><b>Ferramentas afiadas para quem joga e faz call no PC.</b><br>Gratuito, em português e de código aberto.</p>
 
-> 🚧 **Em desenvolvimento (v0.1).** O Microfone Limpo já funciona; o Replay de Áudio chega na próxima etapa.
+> 🚧 **Em desenvolvimento (v0.1).** Microfone Limpo e Replay de Áudio já funcionam; falta empacotar o instalador (.exe).
 
 ## O que é
 
@@ -11,7 +11,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | Módulo | Status |
 |---|---|
 | 🎙️ **Microfone Limpo**: tira o barulho de fundo e nivela a voz para o Discord e os jogos, com qualquer placa de vídeo | ✅ pronto |
-| ⏪ **Replay de Áudio**: um atalho salva os últimos 30/60 s do som do PC | em construção |
+| ⏪ **Replay de Áudio**: um atalho salva os últimos 15 s a 2 min do som do PC (e da sua voz) em MP3 | ✅ pronto |
 | 🎮 Modo Jogo, Perfis de Áudio, Overlay de FPS, Faxina honesta | planejado |
 
 ## 🎙️ Microfone Limpo
@@ -34,6 +34,20 @@ Medido na bancada de testes (fala + ruído, `tests/dsp_bench.py`): o ventilador 
 4. No Discord, desligue a *Supressão de ruído* dele: o Katana já faz isso, e dois filtros juntos deixam a voz robótica.
 
 > O Katana não grava nem envia sua voz para lugar nenhum: o som entra, é limpo e sai direto para o cabo virtual.
+
+## ⏪ Replay de Áudio
+
+Aconteceu algo engraçado na call ou no jogo? Aperte **Ctrl + Alt + F10** e os últimos segundos viram um MP3.
+
+- Salva **15 s, 30 s, 1 min ou 2 min**, com ou sem a sua voz (com volume da voz ajustável).
+- MP3 leve: 1 minuto dá uns 350 KB, cabe tranquilo no Discord.
+- Os arquivos vão para a pasta **`Katana Replays`** dentro da sua pasta de usuário (botão *Abrir pasta dos replays*).
+- Bipe e aviso perto do relógio quando salva, para você saber mesmo no meio do jogo.
+- Atalho trocável. Se outro programa (Medal, overlay da NVIDIA...) já usa o atalho, o Katana avisa e escolhe outro livre.
+
+> **Privacidade:** o som fica só na memória do PC, sempre por cima dos últimos 2 minutos. Nenhum arquivo é criado até você apertar o atalho, e nada sai do seu computador. Avise quem está na call se for gravar.
+
+O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**, o Windows só avisa quando aquela combinação é apertada.
 
 ## Regras da casa
 
@@ -63,6 +77,8 @@ katana/
   core/audio.py     motor de áudio em tempo real (mic → processamento → VB-Cable)
   modules/          um pacote por ferramenta (subclasse de core.modules.Module)
     clean_mic/      Microfone Limpo: dsp.py (filtros) + rnnoise.py (ponte para a DLL do RNNoise)
+    replay/         Replay de Áudio: worker.py (processo separado que guarda o som na memória)
+  core/hotkeys.py   atalhos globais via RegisterHotKey
 ui/                 interface (HTML/CSS/JS puro)
 tests/              teste de fumaça, bancada de áudio, teste do motor e prints
 tools/make_icon.py  gera o ícone
@@ -75,6 +91,8 @@ tools/make_icon.py  gera o ícone
   - `tests\smoke_app.py`: abre o app de verdade e mexe em tudo (não toca som).
   - `tests\dsp_bench.py`: bancada offline com a voz do Windows + ruídos; grava antes/depois em WAV.
   - `tests\audio_engine.py`: abre o microfone por 3 s sem tocar nada e confere o ritmo dos blocos.
+  - `tests\replay_test.py`: Replay com bipes sintéticos (salva e confere MP3/WAV), captura real só medindo níveis, e atalhos.
+- `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 
 ## Licença
 
