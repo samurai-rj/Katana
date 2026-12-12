@@ -23,6 +23,11 @@ echo  [2/2] Instalando bibliotecas ...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip --quiet
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto erro
+echo  Instalando o RNNoise (filtro de ruido) ...
+".venv\Scripts\python.exe" -m pip install pyrnnoise==0.4.6 --no-deps --quiet
+if errorlevel 1 goto erro
+echo.
+echo  Lembrete: o Microfone Limpo precisa do VB-Cable (gratis): https://vb-audio.com/Cable/
 echo.
 echo  Pronto! Abra o Katana.bat
 echo.

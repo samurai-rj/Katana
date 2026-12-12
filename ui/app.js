@@ -14,11 +14,6 @@ const ICONS = {
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.5h10.4a1.8 1.8 0 0 0 1.6-2.5l-5.3-9.3V3.5"/><path d="M7.5 14.5h9"/></svg>',
 };
 
-// rótulos das configurações de cada módulo (os módulos novos adicionam aqui)
-const SETTING_LABELS = {
-  demo: { fail: "Simular falha ao ligar" },
-};
-
 $$("[data-icon]").forEach((el) => (el.innerHTML = ICONS[el.dataset.icon] || ""));
 
 // ------------------------------------------------------------ navegação
@@ -53,7 +48,9 @@ function makeCard(m) {
       <span class="switch"><input type="checkbox" aria-label="Ligar"><i></i></span>
     </div>
     <p></p>
+    <div class="live" hidden></div>
     <div class="mod-sets" hidden></div>
+    <div class="hint" hidden></div>
     <div class="mod-foot"><span class="led"></span><span class="st"></span></div>`;
   $(".mod-ico i", el).innerHTML = ICONS[m.icon] || ICONS.grid;
   $("h3", el).textContent = m.name;
@@ -75,26 +72,108 @@ function makeCard(m) {
   return el;
 }
 
+// ------------------------------------------------------------ campos de configuração (vêm do Python)
+const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""}`;
+
+function makeField(mid, f) {
+  const el = document.createElement("label");
+  el.className = "field " + f.type;
+  el.dataset.key = f.key;
+  const send = async (v) => {
+    try {
+      render(await api().set_module_setting(mid, f.key, v));
+    } catch (e) {
+      toast("Erro: " + e);
+    }
+  };
+  if (f.type === "bool") {
+    el.innerHTML = '<span class="switch small"><input type="checkbox"><i></i></span><span class="lab"></span>';
+    $("input", el).addEventListener("change", (e) => send(e.target.checked));
+  } else if (f.type === "range") {
+    el.innerHTML = '<span class="lab"></span><b class="val"></b><input type="range">';
+    const r = $("input", el);
+    Object.assign(r, { min: f.min, max: f.max, step: f.step || 1 });
+    r.addEventListener("input", () => ($(".val", el).textContent = fmt(f, +r.value)));
+    r.addEventListener("change", () => send(+r.value));
+  } else if (f.type === "select") {
+    el.innerHTML = '<span class="lab"></span><select></select>';
+    $("select", el).addEventListener("change", (e) => send(e.target.value));
+  }
+  $(".lab", el).textContent = f.label;
+  return el;
+}
+
+function updateField(el, f) {
+  const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
+  if (f.type === "bool") $("input", el).checked = !!f.value;
+  else if (f.type === "range" && !busy) {
+    $("input", el).value = f.value;
+    $(".val", el).textContent = fmt(f, f.value);
+  } else if (f.type === "select") {
+    const s = $("select", el);
+    const sig = JSON.stringify(f.options);
+    if (s.dataset.sig !== sig) {
+      s.dataset.sig = sig;
+      s.innerHTML = "";
+      for (const o of f.options) {
+        const opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.label;
+        s.appendChild(opt);
+      }
+    }
+    if (document.activeElement !== s) s.value = f.value;
+  }
+}
+
 function renderSettings(el, m) {
   const box = $(".mod-sets", el);
-  const keys = Object.keys(m.settings || {});
-  box.hidden = keys.length === 0;
-  if (box.dataset.keys !== keys.join(",")) {
-    box.dataset.keys = keys.join(",");
+  const fields = m.settings || [];
+  box.hidden = fields.length === 0;
+  const sig = fields.map((f) => f.key + ":" + f.type).join(",");
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
     box.innerHTML = "";
-    for (const k of keys) {
-      const lab = document.createElement("label");
-      lab.innerHTML = '<span class="switch small"><input type="checkbox"><i></i></span><span></span>';
-      $("span:last-child", lab).textContent = (SETTING_LABELS[m.id] || {})[k] || k;
-      const inp = $("input", lab);
-      inp.dataset.key = k;
-      inp.addEventListener("change", async () => render(await api().set_module_setting(m.id, k, inp.checked)));
-      box.appendChild(lab);
-    }
+    for (const f of fields) box.appendChild(makeField(m.id, f));
   }
-  for (const inp of $$("input", box)) {
-    const v = m.settings[inp.dataset.key];
-    if (typeof v === "boolean") inp.checked = v;
+  for (const f of fields) updateField($(`[data-key="${f.key}"]`, box), f);
+}
+
+// ------------------------------------------------------------ medidores ao vivo
+const DB_MIN = -60;
+const pct = (dbv) => Math.max(0, Math.min(100, ((dbv - DB_MIN) / -DB_MIN) * 100));
+
+function meterRow(label) {
+  return `<div class="meter"><span>${label}</span><div class="bar"><i></i></div><b>—</b></div>`;
+}
+
+const LIVE = {
+  clean_mic(box, d) {
+    if (!box.dataset.ready) {
+      box.dataset.ready = 1;
+      box.innerHTML = meterRow("ENTRADA") + meterRow("SAÍDA") +
+        '<div class="live-tags"><span class="tag voice"><i></i>VOZ</span><span class="tag gr"></span></div>';
+    }
+    const rows = $$(".meter", box);
+    [[rows[0], d.in], [rows[1], d.out]].forEach(([r, v]) => {
+      $(".bar i", r).style.width = pct(v) + "%";
+      $(".bar i", r).classList.toggle("hot", v > -3);
+      $("b", r).textContent = v <= -119 ? "—" : `${Math.round(v)} dB`;
+    });
+    $(".tag.voice", box).classList.toggle("on", d.gate && !d.bypass);
+    const gr = $(".tag.gr", box);
+    gr.textContent = d.bypass ? "COMPARANDO: SOM ORIGINAL" : d.gr > 0.5 ? `COMPRESSÃO −${d.gr.toFixed(0)} dB` : "";
+    gr.hidden = !gr.textContent;
+  },
+};
+
+function live(data) {
+  for (const [id, d] of Object.entries(data)) {
+    const c = cards.get(id);
+    if (!c || !LIVE[id]) continue;
+    const box = $(".live", c.el);
+    box.hidden = false;
+    LIVE[id](box, d);
   }
 }
 
@@ -124,6 +203,16 @@ function renderModules(list) {
     st.textContent = m.ready ? m.status : "Chega na próxima versão";
     st.className = "st " + m.level;
     renderSettings(el, m);
+    const hint = $(".hint", el);
+    hint.textContent = m.hint || "";
+    hint.hidden = !m.hint || !m.ready;
+    if (!m.running) {
+      const lv = $(".live", el);
+      lv.hidden = true;
+      lv.innerHTML = "";
+      delete lv.dataset.ready;
+    }
+    el.classList.toggle("wide", m.ready && (m.settings || []).length > 2);
   }
   for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
 }
@@ -151,7 +240,7 @@ function render(st) {
   $("#data-path").textContent = st.paths.data;
 }
 
-window.katana = { render };
+window.katana = { render, live };
 
 // sem menu de contexto nem atalhos do navegador (é um app, não um site)
 document.addEventListener("contextmenu", (e) => e.preventDefault());

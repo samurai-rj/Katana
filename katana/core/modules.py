@@ -19,6 +19,7 @@ class Module:
     name: str = ""
     desc: str = ""
     icon: str = ""          # nome do ícone na interface (ui/app.js → ICONS)
+    hint: str = ""          # dica curta mostrada no cartão (ex.: como configurar o Discord)
     ready: bool = True      # False = aparece como "em breve" e não liga
     needs_admin: bool = False
 
@@ -41,12 +42,19 @@ class Module:
             return self.error, "error"
         return ("Ligado", "ok") if self.running else ("Desligado", "off")
 
-    def settings(self) -> dict:
-        """Valores atuais mostrados na interface."""
-        return {}
+    def settings(self) -> list[dict]:
+        """Campos de configuração mostrados no cartão, na ordem. Cada campo:
+        {"key", "label", "type": "bool"|"range"|"select", "value",
+         range: "min", "max", "step", "unit" | select: "options": [{"value", "label"}]}
+        """
+        return []
 
     def set_setting(self, key: str, value) -> None:
         raise KeyError(key)
+
+    def live(self) -> dict | None:
+        """Dados que mudam rápido (medidores), mandados ~12x por segundo com a janela aberta."""
+        return None
 
     # ------------------------------------------------------------ utilidades
     @property
@@ -59,10 +67,10 @@ class Module:
     def snapshot(self) -> dict:
         text, level = self.status()
         return {
-            "id": self.id, "name": self.name, "desc": self.desc, "icon": self.icon,
+            "id": self.id, "name": self.name, "desc": self.desc, "icon": self.icon, "hint": self.hint,
             "ready": self.ready, "enabled": bool(self.cfg.get("enabled")) and self.ready,
             "running": self.running, "status": text, "level": level,
-            "settings": self.settings() if self.ready else {},
+            "settings": self.settings() if self.ready else [],
         }
 
 

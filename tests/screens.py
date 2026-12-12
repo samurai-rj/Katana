@@ -17,10 +17,12 @@ TMP = Path(tempfile.mkdtemp(prefix="katana-shots-"))
 os.environ["KATANA_DATA"] = str(TMP / "data")
 os.environ["KATANA_STARTUP_DIR"] = str(TMP / "startup")
 os.environ.setdefault("KATANA_DEV", "0")
+os.environ["KATANA_INSTANCE"] = "-shots"
 sys.path.insert(0, str(ROOT))
 
 import win32con  # noqa: E402
 import win32gui  # noqa: E402
+import win32process  # noqa: E402
 from PIL import ImageGrab  # noqa: E402
 
 from katana import app as kapp  # noqa: E402
@@ -32,7 +34,8 @@ def grab(app, name):
 
     def cb(x, _):
         nonlocal h
-        if win32gui.GetWindowText(x) == "Katana" and win32gui.GetClassName(x).startswith("WindowsForms"):
+        if (win32gui.GetWindowText(x) == "Katana" and win32gui.GetClassName(x).startswith("WindowsForms")
+                and win32process.GetWindowThreadProcessId(x)[1] == os.getpid()):   # só a janela deste teste
             h = x
     win32gui.EnumWindows(cb, None)
     win32gui.ShowWindow(h, win32con.SW_RESTORE)
@@ -61,6 +64,14 @@ def driver(app):
         if "demo" in app.registry.modules:
             app.registry.set_enabled("demo", True)
             time.sleep(1.5)
+        if os.environ.get("KATANA_NULL_OUT") == "1":
+            cm = app.registry.modules["clean_mic"]
+            if os.environ.get("KATANA_FAKE_METERS") == "1":   # mic no mudo: medidores de exemplo só para o print
+                cm.live = lambda: {"in": -14.0, "out": -9.0, "gr": 4.2, "gate": True, "vad": 0.97,
+                                   "bypass": False, "silent": False}
+                cm.status = lambda: ("Ligado · Natural", "ok")
+            app.registry.set_enabled("clean_mic", True)
+            time.sleep(1.5)
         grab(app, "katana-modulos")
         js("document.querySelector('[data-page=settings]').click()")
         grab(app, "katana-config")
@@ -73,5 +84,13 @@ def driver(app):
 logs.setup()
 assert single.acquire(), "feche o Katana antes"
 a = kapp.App(tray_only=False)
-a._after_start = lambda: threading.Thread(target=driver, args=(a,), daemon=True).start()
+_orig = a._after_start
+
+
+def _after():
+    _orig()
+    threading.Thread(target=driver, args=(a,), daemon=True).start()
+
+
+a._after_start = _after
 a.run()

@@ -39,8 +39,8 @@ class Demo(Module):
             return f"Ligado há {self.seconds} s", "ok"
         return super().status()
 
-    def settings(self) -> dict:
-        return {"fail": bool(self.cfg.get("fail"))}
+    def settings(self) -> list[dict]:
+        return [{"key": "fail", "label": "Simular falha ao ligar", "type": "bool", "value": bool(self.cfg.get("fail"))}]
 
     def set_setting(self, key, value) -> None:
         if key != "fail":

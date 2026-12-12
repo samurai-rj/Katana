@@ -1,6 +1,7 @@
 """Uma instância só. Abrir o Katana de novo só traz a janela da primeira para a frente."""
 from __future__ import annotations
 
+import os
 import threading
 from typing import Callable
 
@@ -8,8 +9,10 @@ import win32api
 import win32event
 import winerror
 
-MUTEX = "Local\\KatanaApp"
-SHOW_EVENT = "Local\\KatanaShow"
+# KATANA_INSTANCE: os testes rodam com outro nome para não esbarrar no Katana que você deixou aberto
+_SUFFIX = os.environ.get("KATANA_INSTANCE", "")
+MUTEX = "Local\\KatanaApp" + _SUFFIX
+SHOW_EVENT = "Local\\KatanaShow" + _SUFFIX
 
 _handles: list = []  # mantém os handles vivos enquanto o app roda
 

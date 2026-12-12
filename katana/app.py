@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import threading
+import time
 
 import webview
 
@@ -77,6 +78,7 @@ class App:
 
         appcfg = self.config["app"]
         visible = appcfg["first_run"] or (not tray_only and appcfg["open_on_start"])
+        self.visible = visible
         self.window = webview.create_window(
             APP_NAME, url=str(paths.UI / "index.html"), js_api=Api(self),
             width=980, height=660, min_size=(800, 560), hidden=not visible,
@@ -139,10 +141,13 @@ class App:
         try:
             self.window.show()
             self.window.restore()
+            self.visible = True
+            self.push()
         except Exception:
             log.debug("show falhou", exc_info=True)
 
     def hide(self) -> None:
+        self.visible = False
         self.window.hide()
         if not self._hint_shown:
             self._hint_shown = True
@@ -169,8 +174,39 @@ class App:
         except Exception:
             pass
 
+    def _live_loop(self) -> None:
+        """Medidores ao vivo: só gasta algo com a janela aberta e algum módulo mandando dados.
+        O status também muda sozinho (ex.: mic no mudo), então a cada ~1 s manda o estado inteiro."""
+        last_status: dict = {}
+        tick = 0
+        while not self.quitting:
+            time.sleep(1 / 12)
+            tick += 1
+            if not (self.loaded and self.visible):
+                continue
+            data = {}
+            for m in list(self.registry.modules.values()):
+                if m.running:
+                    try:
+                        d = m.live()
+                    except Exception:
+                        d = None
+                    if d is not None:
+                        data[m.id] = d
+            if data:
+                try:
+                    self.window.evaluate_js(f"window.katana && katana.live({json.dumps(data)})")
+                except Exception:
+                    pass
+            if tick % 12 == 0:
+                now = {m.id: m.status() for m in self.registry.modules.values() if m.running}
+                if now != last_status:
+                    last_status = now
+                    self._changed()
+
     # ------------------------------------------------------------ ciclo de vida
     def _after_start(self) -> None:
+        threading.Thread(target=self._live_loop, name="live", daemon=True).start()
         self.registry.start_saved()
 
     def run(self) -> None:
