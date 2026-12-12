@@ -23,7 +23,10 @@ os.environ["KATANA_NULL_OUT"] = "1"
 os.environ["KATANA_INSTANCE"] = "-test"    # não conflita com um Katana de verdade aberto
 os.environ["KATANA_REPLAY_FAKE"] = "1"     # Replay grava bipes sintéticos, nunca o som de verdade
 os.environ["KATANA_REPLAYS"] = str(TMP / "replays")
-os.environ["KATANA_AUDIODEV_FAKE"] = "1"   # Perfis de Áudio com dispositivos de mentira (não mexe no seu som)   # Microfone Limpo processa o mic mas não toca no VB-Cable nem no fone
+os.environ["KATANA_AUDIODEV_FAKE"] = "1"   # Perfis de Áudio com dispositivos de mentira (não mexe no seu som)
+os.environ["KATANA_CLIPS_FAKE"] = "1"      # Clipes gravam uma imagem de teste, nunca a sua tela
+os.environ["KATANA_CLIPS"] = str(TMP / "clips")
+os.environ["KATANA_CLIPBUF"] = str(TMP / "clipbuf")
 sys.path.insert(0, str(ROOT))
 
 import win32con  # noqa: E402
@@ -75,10 +78,10 @@ def hwnd_katana():
 def driver(app: kapp.App) -> None:
     try:
         check("janela carregou", wait(lambda: app.loaded, 15))
-        check("interface renderizou 4 módulos (3 + teste)",
-              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 4))
+        check("interface renderizou 5 módulos (4 + teste)",
+              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 5))
         ver = js(app, "document.querySelector('#ver').textContent")
-        check("versão aparece", ver and ver.startswith("v0.1"), ver)
+        check("versão aparece", ver and ver.startswith("v" + __import__("katana").__version__), ver)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 
@@ -148,6 +151,40 @@ def driver(app: kapp.App) -> None:
         check("captura reabre sozinha se cair", wait(lambda: rp.proc and rp.proc.pid != pid and rp.proc.poll() is None, 8))
         js_call(app, "window.pywebview.api.set_module('replay', false)")
         check("Replay desliga e solta o atalho", not rp.running and rp._hid is None and rp.proc is None)
+
+        # ---------------- Clipes (imagem e som de teste)
+        cl = app.registry.modules["clips"]
+        ccard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Clipes')"
+        js_call(app, "window.pywebview.api.set_module_setting('clips', 'beep', false)")
+        js_call(app, "window.pywebview.api.set_module_setting('clips', 'secs', '15')")
+        js_call(app, "window.pywebview.api.set_module('clips', true)")
+        check("Clipes liga (gravação + som + atalho)", cl.running and cl.video.alive and cl.audio.alive and cl._hid,
+              cl.error or cl.video.last_error)
+        check("status 'Gravando'", wait(lambda: "Gravando" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
+        check("medidor mostra o que já está gravado", wait(lambda: (js(app, f"{ccard}.querySelector('.meter.mem b')?.textContent") or "")[:2] in ("4/", "5/", "6/", "7/"), 10),
+              js(app, f"{ccard}.querySelector('.meter.mem b')?.textContent"))
+        hotkeys.simulate(cl._hid)
+        check("atalho salva um MP4", wait(lambda: list(kpaths.CLIPS.glob("Clipe *.mp4")), 12),
+              f"{[p.name for p in kpaths.CLIPS.glob('*')] if kpaths.CLIPS.exists() else '-'} erro={cl.save_error}")
+        mp4s = list(kpaths.CLIPS.glob("Clipe *.mp4"))
+        if mp4s:
+            pr = json.loads(subprocess.run([str(kpaths.FFPROBE), "-v", "error", "-show_streams", "-show_format", "-of", "json",
+                                            str(mp4s[0])], capture_output=True, text=True).stdout or "{}")
+            kinds = [(s["codec_type"], s.get("tags", {}).get("handler_name", "") if s["codec_type"] == "audio" else "")
+                     for s in pr.get("streams", [])]
+            check("clipe tem vídeo + faixas 'Som do PC' e 'Microfone'",
+                  kinds == [("video", ""), ("audio", "Som do PC"), ("audio", "Microfone")], kinds)
+            dur = float(pr.get("format", {}).get("duration", 0))
+            check("clipe tem a duração pedida (até 1 s a mais)", 4 <= dur <= 16.2, f"{dur:.2f} s (gravado há ~6 s)")
+        check("status mostra 'Salvo às'", wait(lambda: "Salvo às" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
+        js_call(app, "window.pywebview.api.set_module_setting('clips', 'fps', '30')")
+        check("trocar para 30 fps recomeça a gravação", wait(lambda: cl.video.alive and cl.video.buffered > 1, 8))
+        ffpid = cl.video.proc.pid
+        cl.video.proc.kill()
+        check("gravação reabre sozinha se cair", wait(lambda: cl.video.proc and cl.video.proc.pid != ffpid and cl.video.alive, 8))
+        js_call(app, "window.pywebview.api.set_module('clips', false)")
+        check("Clipes desliga: solta atalho, fecha FFmpeg e apaga os pedaços",
+              not cl.running and cl._hid is None and not cl.video.alive and not kpaths.CLIPBUF.exists())
 
         # ---------------- Perfis de Áudio (dispositivos de mentira)
         ap = app.registry.modules["audio_profiles"]

@@ -125,6 +125,16 @@ def run(out: str) -> int:
             c.close()
     _check(r, "perfis de áudio (pycaw/COM)", profiles_ok)
 
+    def clips_ok():
+        from .modules.clips.recorder import pick_encoder   # testa o codificador com imagem sintética, sem gravar tela
+        if not paths.FFMPEG.exists():
+            raise RuntimeError(f"sem {paths.FFMPEG}")
+        enc = pick_encoder()
+        if not enc:
+            raise RuntimeError("nenhum codificador de vídeo funcionou")
+        return f"ffmpeg ok, codificador {enc}"
+    _check(r, "clipes (FFmpeg + codificador)", clips_ok)
+
     summary = {"version": __version__, "frozen": paths.FROZEN, "exe": sys.executable,
                "ok": all(v["ok"] for v in r.values()), "checks": r}
     Path(out).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

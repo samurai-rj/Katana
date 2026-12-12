@@ -34,10 +34,11 @@ data.mkdir()
 (data / "config.json").write_text(json.dumps({
     "app": {"open_on_start": True, "first_run": False},
     "modules": {"clean_mic": {"enabled": True}, "replay": {"enabled": True, "beep": False},
-                "audio_profiles": {"enabled": True}},
+                "audio_profiles": {"enabled": True}, "clips": {"enabled": True, "beep": False}},
 }), encoding="utf-8")
 env = dict(os.environ, KATANA_DATA=str(data), KATANA_STARTUP_DIR=str(TMP / "startup"), KATANA_INSTANCE="-exe",
-           KATANA_NULL_OUT="1", KATANA_REPLAY_FAKE="1", KATANA_REPLAYS=str(TMP / "replays"), KATANA_AUDIODEV_FAKE="1")
+           KATANA_NULL_OUT="1", KATANA_REPLAY_FAKE="1", KATANA_REPLAYS=str(TMP / "replays"), KATANA_AUDIODEV_FAKE="1",
+           KATANA_CLIPS_FAKE="1", KATANA_CLIPBUF=str(TMP / "clipbuf"), KATANA_CLIPS=str(TMP / "clips"))
 t0 = time.time()
 p = subprocess.Popen([str(EXE)], env=env)
 
@@ -64,6 +65,7 @@ check("log diz 'empacotado'", "empacotado" in log)
 check("Microfone Limpo ligou", "módulo clean_mic ligado" in log)
 check("Replay ligou", "módulo replay ligado" in log)
 check("Perfis de Áudio ligou", "módulo audio_profiles ligado" in log)
+check("Clipes ligou (FFmpeg gravando)", "módulo clips ligado" in log and any(k.name().lower() == "ffmpeg.exe" for k in psutil.Process(p.pid).children(recursive=True)))
 kids = psutil.Process(p.pid).children(recursive=True)
 check("worker do replay rodando", any("--worker" in " ".join(k.cmdline()) for k in kids), [k.name() for k in kids])
 check("sem erro no log", "Traceback" not in log and "não ligou" not in log)

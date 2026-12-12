@@ -25,6 +25,13 @@ STARTUP_LNK = STARTUP_DIR / "Katana.lnk"
 # Replays salvos. Fora de Documentos/Música/Vídeos de propósito: com o "Acesso controlado a pastas"
 # do Defender ligado, essas pastas bloqueiam programas novos (e não desligamos proteção nenhuma).
 REPLAYS = Path(os.environ.get("KATANA_REPLAYS") or Path(os.environ["USERPROFILE"]) / "Katana Replays")
+CLIPS = Path(os.environ.get("KATANA_CLIPS") or Path(os.environ["USERPROFILE"]) / "Katana Clipes")
+# pedaços de vídeo dos últimos minutos (apagados ao desligar). Em LOCALAPPDATA: não vai para o perfil "roaming"
+CLIPBUF = Path(os.environ.get("KATANA_CLIPBUF") or Path(os.environ["LOCALAPPDATA"]) / "Katana" / "clipbuf")
+
+# FFmpeg (BtbN, LGPL, versão 8.1: a "master" exige driver NVIDIA 610+, que placas GTX 10xx nunca terão)
+FFMPEG = (ROOT / "ffmpeg" / "ffmpeg.exe") if FROZEN else (ROOT / "vendor" / "ffmpeg" / "bin" / "ffmpeg.exe")
+FFPROBE = FFMPEG.with_name("ffprobe.exe")
 
 
 def ensure_dirs() -> None:

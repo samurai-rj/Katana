@@ -16,6 +16,9 @@ datas = [
     (str(ROOT / "ui"), "ui"),
     (str(ROOT / "assets"), "assets"),
     (str(SITE / "pyrnnoise" / "rnnoise.dll"), "rnnoise"),   # só a DLL: o pacote pyrnnoise não vai junto
+    # FFmpeg dos Clipes (BtbN 8.1 LGPL, baixado à parte em vendor\ffmpeg): só o necessário + a licença
+    (str(ROOT / "vendor" / "ffmpeg" / "bin" / "ffmpeg.exe"), "ffmpeg"),
+    (str(ROOT / "vendor" / "ffmpeg" / "LICENSE.txt"), "ffmpeg"),
 ]
 datas += collect_data_files("webview")      # JS que o pywebview injeta na página
 datas += collect_data_files("soundcard")    # cabeçalhos .h que o soundcard lê em tempo de execução

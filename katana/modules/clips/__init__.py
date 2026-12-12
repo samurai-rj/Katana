@@ -1,0 +1,350 @@
+"""Clipes: grava a tela o tempo todo (só os últimos minutos, numa pasta temporária) e um atalho salva um MP4
+com o vídeo e o som em faixas separadas (Som do PC e Microfone). Nada é postado: fica na pasta Katana Clipes."""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import winsound
+from datetime import datetime
+
+from ...core import notify, paths
+from ...core.hotkeys import CHOICES, hotkeys, label
+from ...core.modules import Module
+from .recorder import VideoRing, build_clip
+
+log = logging.getLogger("katana.clips")
+
+DURATIONS = [15, 30, 60, 120]
+KEEP = 120                       # a gravação guarda sempre 2 min: trocar a duração não reinicia nada
+DEFAULT_HK = "ctrl+alt+f9"       # o Replay de Áudio usa Ctrl+Alt+F10
+QUALITIES = {"alta": "Alta (arquivo maior)", "media": "Média", "leve": "Leve (arquivo menor)"}
+
+
+class AudioWorker:
+    """O mesmo processo do Replay de Áudio (som do PC + mic na memória), só que pedindo faixas por horário."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.replies: queue.Queue = queue.Queue()
+        self.lock = threading.Lock()
+        self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+        self.lv_at = 0.0
+
+    def spawn(self) -> None:
+        cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else \
+            [sys.executable, "-m", "katana", "--worker", "replay"]
+        self.proc = subprocess.Popen(cmd, cwd=str(paths.ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+        self.replies = queue.Queue()
+        threading.Thread(target=self._reader, args=(self.proc, self.replies), name="clips-audio", daemon=True).start()
+
+    def _reader(self, proc, replies) -> None:
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("lv "):
+                try:
+                    b, p, m = (float(v) for v in line[3:].split())
+                    self.lv, self.lv_at = {"buf": b, "pc": p, "mic": m}, time.monotonic()
+                except ValueError:
+                    pass
+            elif line.startswith("log "):
+                log.warning("áudio dos clipes: %s", line[4:])
+            else:
+                replies.put(line)
+
+    @property
+    def alive(self) -> bool:
+        return bool(self.proc and self.proc.poll() is None)
+
+    def cmd(self, text: str, timeout: float = 10.0) -> str:
+        with self.lock:
+            if not self.alive:
+                raise RuntimeError("a captura de som não está rodando")
+            while not self.replies.empty():
+                self.replies.get_nowait()
+            self.proc.stdin.write(text + "\n")
+            self.proc.stdin.flush()
+            try:
+                return self.replies.get(timeout=timeout)
+            except queue.Empty:
+                raise RuntimeError("a captura de som não respondeu") from None
+
+    def stop(self) -> None:
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            try:
+                p.stdin.write("quit\n")
+                p.stdin.flush()
+                p.wait(2)
+            except Exception:
+                p.kill()
+        self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+
+
+class Clips(Module):
+    id = "clips"
+    name = "Clipes"
+    desc = ("Grava a tela o tempo todo, guardando só os últimos minutos. Aconteceu algo bom no jogo? "
+            "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo e a sua voz em faixas separadas.")
+    icon = "clips"
+    hint = ("Usa o chip de vídeo da placa: quase não pesa no jogo. Os últimos minutos ficam numa pasta temporária "
+            "e são apagados ao desligar; nada é enviado para a internet.")
+
+    def __init__(self, *a) -> None:
+        super().__init__(*a)
+        self.video = VideoRing()
+        self.audio = AudioWorker()
+        self._hid: int | None = None
+        self._stopping = False
+        self.saving = False
+        self.save_error = ""
+        self.last_file = ""
+        self.last_at = 0.0
+        self.restarts = 0
+        self._vlock = threading.Lock()      # reiniciar a gravação: um de cada vez (ajuste x vigia)
+
+    # ------------------------------------------------------------ config
+    def _get(self, key, default):
+        return self.cfg.get(key, default)
+
+    @property
+    def secs(self) -> int:
+        return self._get("secs", 30)
+
+    @property
+    def combo(self) -> str:
+        return self._get("hotkey", DEFAULT_HK)
+
+    def _register(self) -> int:
+        try:
+            return hotkeys.register(self.combo, self.save)
+        except RuntimeError:
+            if "hotkey" in self.cfg:
+                raise
+            for alt in CHOICES:
+                if alt == self.combo:
+                    continue
+                try:
+                    hid = hotkeys.register(alt, self.save)
+                except RuntimeError:
+                    continue
+                self.cfg["hotkey"] = alt
+                self.config.save()
+                notify.show(f"{label(DEFAULT_HK)} já era de outro programa; os Clipes vão usar {label(alt)}.")
+                return hid
+            raise
+
+    def _send_mic(self) -> None:
+        name = "-" if not self._get("with_mic", True) else self._get("mic", "")
+        try:
+            self.audio.cmd(f"mic {name}")
+        except Exception:
+            log.debug("mic", exc_info=True)
+
+    def _start_video(self) -> None:
+        with self._vlock:
+            if self._stopping:                 # desligaram enquanto esperava a vez
+                return
+            self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=KEEP)
+
+    # ------------------------------------------------------------ ligar/desligar
+    def start(self) -> None:
+        if not paths.FFMPEG.exists():
+            raise RuntimeError("Falta o FFmpeg na pasta do Katana (ffmpeg\\ffmpeg.exe)")
+        self._stopping = False
+        self.restarts = 0
+        self._hid = self._register()
+        try:
+            self._start_video()
+            self.audio.spawn()
+            self._send_mic()
+        except Exception:
+            self.video.stop()
+            self.audio.stop()
+            hotkeys.unregister(self._hid)
+            self._hid = None
+            raise
+        threading.Thread(target=self._watchdog, name="clips-watch", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stopping = True
+        if self._hid is not None:
+            hotkeys.unregister(self._hid)
+            self._hid = None
+        with self._vlock:
+            self.video.stop()
+        self.audio.stop()
+
+    def _watchdog(self) -> None:
+        """Se a gravação ou o som caírem, abre de novo (até 5 vezes seguidas)."""
+        while not self._stopping:
+            time.sleep(2)
+            if self._stopping:
+                break
+            if not self.video.alive and not self._stopping and not self._vlock.locked():
+                err = self.video.last_error
+                log.warning("gravação dos clipes caiu: %s", err)
+                if self.restarts >= 5:
+                    self.error = f"A gravação parou: {err}"
+                    self.notify_changed()
+                    return
+                self.restarts += 1
+                try:
+                    self._start_video()
+                except Exception as e:  # noqa: BLE001
+                    self.error = str(e)
+                self.notify_changed()
+            elif self.video.buffered > 10:
+                self.restarts = 0
+            if not self.audio.alive and not self._stopping:
+                log.warning("captura de som dos clipes caiu; reabrindo")
+                try:
+                    self.audio.spawn()
+                    self._send_mic()
+                except Exception:
+                    log.exception("não reabriu o som dos clipes")
+
+    # ------------------------------------------------------------ salvar
+    def save(self) -> None:
+        if not self.running or self.saving:
+            return
+        self.saving = True
+        self.notify_changed()
+        t_end = time.time()            # o momento do atalho, não o de quando a thread começar
+        threading.Thread(target=self._save, args=(t_end,), name="clips-save", daemon=True).start()
+
+    def _save(self, t_end: float) -> None:
+        tmp = paths.CLIPBUF.parent / "clip-tmp"
+        try:
+            segs = self.video.take(t_end, self.secs)
+            if not segs:
+                raise RuntimeError("a gravação ainda está começando")
+            v0 = segs[0].t0
+            v1 = min(t_end, segs[-1].t1)
+            tmp.mkdir(parents=True, exist_ok=True)
+            pc_wav, mic_wav = tmp / "pc.wav", tmp / "mic.wav"
+            with_mic = bool(self._get("with_mic", True))
+            r = self.audio.cmd(f"tracks {v0:.6f} {v1:.6f} 1.0 {pc_wav}|{mic_wav if with_mic else '-'}", timeout=20)
+            if not r.startswith("ok"):
+                raise RuntimeError(r[4:] if r.startswith("err ") else r)
+            paths.CLIPS.mkdir(parents=True, exist_ok=True)
+            base = datetime.fromtimestamp(t_end).strftime("Clipe %Y-%m-%d %H-%M-%S")
+            out = paths.CLIPS / f"{base}.mp4"
+            k = 2
+            while out.exists():
+                out = paths.CLIPS / f"{base} ({k}).mp4"
+                k += 1
+            dur = build_clip(segs, t_end, str(pc_wav), str(mic_wav) if with_mic else None, out)
+            self.last_file, self.last_at, self.save_error = str(out), time.time(), ""
+            log.info("clipe salvo: %s (%.1f s)", out.name, dur)
+            if self._get("beep", True):
+                winsound.MessageBeep(winsound.MB_OK)
+            notify.show(f"Clipe salvo: {dur:.0f} s\n{out.name}")
+        except Exception as e:  # noqa: BLE001
+            self.save_error = f"Não salvou: {e}"
+            log.exception("clipe não salvou")
+            winsound.MessageBeep(winsound.MB_ICONHAND)
+            notify.show(self.save_error)
+        finally:
+            for f in ("pc.wav", "mic.wav"):
+                try:
+                    (tmp / f).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self.saving = False
+            self.notify_changed()
+
+    # ------------------------------------------------------------ estado
+    def status(self):
+        if self.error:
+            return self.error, "error"
+        if not self.running:
+            return "Desligado", "off"
+        if not self.video.alive:
+            return "Reabrindo a gravação…", "warn"
+        if self.saving:
+            return "Salvando o clipe…", "ok"
+        if self.save_error:
+            return self.save_error, "warn"
+        hk = label(self.combo)
+        if self.last_file and time.time() - self.last_at < 120:
+            return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
+        return f"Gravando · {hk} salva os últimos {self.secs} s", "ok"
+
+    def live(self) -> dict | None:
+        if not self.running:
+            return None
+        stale = time.monotonic() - self.audio.lv_at > 1.0
+        with_mic = bool(self._get("with_mic", True))
+        return {"buf": self.video.buffered, "secs": self.secs,
+                "pc": -120.0 if stale else self.audio.lv["pc"],
+                "mic": -120.0 if stale or not with_mic else self.audio.lv["mic"],
+                "with_mic": with_mic, "saving": self.saving}
+
+    def settings(self) -> list[dict]:
+        from ...core import audio
+        try:
+            mics = audio.list_mics()
+        except Exception:
+            mics = []
+        return [
+            {"key": "secs", "label": "Quanto tempo salvar", "type": "select", "value": str(self.secs),
+             "options": [{"value": str(s), "label": f"Últimos {s} s" if s < 60 else f"Últimos {s // 60} min"}
+                         for s in DURATIONS]},
+            {"key": "hotkey", "label": "Atalho", "type": "select", "value": self.combo,
+             "options": [{"value": k, "label": v} for k, v in CHOICES.items()]},
+            {"key": "quality", "label": "Qualidade", "type": "select", "value": self._get("quality", "alta"),
+             "options": [{"value": k, "label": v} for k, v in QUALITIES.items()]},
+            {"key": "fps", "label": "Quadros por segundo", "type": "select", "value": str(self._get("fps", 60)),
+             "options": [{"value": "60", "label": "60 (mais suave)"}, {"value": "30", "label": "30 (mais leve)"}]},
+            {"key": "mic", "label": "Microfone", "type": "select", "value": self._get("mic", "") or (mics[0] if mics else ""),
+             "options": [{"value": m, "label": m} for m in mics] or [{"value": "", "label": "nenhum encontrado"}]},
+            {"key": "with_mic", "label": "Gravar minha voz (faixa separada)", "type": "bool",
+             "value": bool(self._get("with_mic", True))},
+            {"key": "beep", "label": "Bipe ao salvar", "type": "bool", "value": bool(self._get("beep", True))},
+            {"key": "save_now", "label": "Salvar agora", "type": "button"},
+            {"key": "open_folder", "label": "Abrir pasta dos clipes", "type": "button"},
+        ]
+
+    def set_setting(self, key: str, value) -> None:
+        if key == "secs":
+            v = int(value)
+            if v not in DURATIONS:
+                raise ValueError(value)
+            self.cfg["secs"] = v
+        elif key == "hotkey":
+            if value not in CHOICES:
+                raise ValueError(value)
+            if self.running and value != self.combo:
+                new = hotkeys.register(value, self.save)
+                if self._hid is not None:
+                    hotkeys.unregister(self._hid)
+                self._hid = new
+            self.cfg["hotkey"] = value
+        elif key in ("quality", "fps"):
+            if (key == "quality" and value not in QUALITIES) or (key == "fps" and str(value) not in ("30", "60")):
+                raise ValueError(value)
+            self.cfg[key] = value if key == "quality" else int(value)
+            if self.running:                       # recomeça a gravação com o novo ajuste
+                self._start_video()                # (o start fecha a gravação anterior antes)
+        elif key in ("with_mic", "beep"):
+            self.cfg[key] = bool(value)
+            if key == "with_mic" and self.running:
+                self._send_mic()
+        elif key == "mic":
+            self.cfg["mic"] = str(value)
+            if self.running:
+                self._send_mic()
+        elif key == "save_now":
+            self.save()
+        elif key == "open_folder":
+            paths.CLIPS.mkdir(parents=True, exist_ok=True)
+            os.startfile(paths.CLIPS)
+        else:
+            raise KeyError(key)

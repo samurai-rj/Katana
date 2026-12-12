@@ -8,3 +8,6 @@ build/*
 dist/
 *.zip
 _dsp_out/
+
+# ferramentas de fora (FFmpeg), baixadas a parte
+vendor/

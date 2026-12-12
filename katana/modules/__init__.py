@@ -3,9 +3,10 @@ import os
 
 from .audio_profiles import AudioProfiles
 from .clean_mic import CleanMic
+from .clips import Clips
 from .replay import Replay
 
-ALL = [CleanMic, Replay, AudioProfiles]
+ALL = [CleanMic, Replay, Clips, AudioProfiles]
 
 if os.environ.get("KATANA_DEV") == "1":
     from .demo import Demo

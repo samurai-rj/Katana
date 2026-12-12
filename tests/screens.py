@@ -85,6 +85,15 @@ def driver(app):
             ap.apply(ap.profiles[0]["id"], quiet=True)
             app.registry._emit()
             time.sleep(1.5)
+        if os.environ.get("KATANA_CLIPS_FAKE") == "1":       # imagem de teste, não a tela
+            app.registry.set_enabled("clips", True)
+            time.sleep(4)
+            js("[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Clipes')"
+               ".scrollIntoView()")
+            time.sleep(0.8)
+            grab(app, "katana-clipes")
+            js("window.scrollTo(0, 0); document.querySelector('.content, main')?.scrollTo(0, 0)")
+            time.sleep(0.5)
         grab(app, "katana-modulos")
         js("document.querySelector('.content, main')?.scrollBy(0, 2000); window.scrollBy(0, 2000)")
         grab(app, "katana-modulos-2")

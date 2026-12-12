@@ -16,6 +16,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 |---|---|
 | 🎙️ **Microfone Limpo**: tira o barulho de fundo e nivela a voz para o Discord e os jogos, com qualquer placa de vídeo | ✅ pronto |
 | ⏪ **Replay de Áudio**: um atalho salva os últimos 15 s a 2 min do som do PC (e da sua voz) em MP3 | ✅ pronto |
+| 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo e a sua voz em faixas separadas | ✅ pronto (biblioteca e editor em breve) |
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 🎮 Modo Jogo, Overlay de FPS, Faxina honesta | planejado |
 
@@ -53,6 +54,20 @@ Aconteceu algo engraçado na call ou no jogo? Aperte **Ctrl + Alt + F10** e os �
 > **Privacidade:** o som fica só na memória do PC, sempre por cima dos últimos 2 minutos. Nenhum arquivo é criado até você apertar o atalho, e nada sai do seu computador. Avise quem está na call se for gravar.
 
 O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**, o Windows só avisa quando aquela combinação é apertada.
+
+## 🎬 Clipes
+
+Aconteceu algo bom no jogo? Aperte **Ctrl + Alt + F9** e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
+
+- Salva **15 s, 30 s, 1 min ou 2 min**, em 1080p, a **60 ou 30 quadros por segundo**.
+- O som vem em **faixas separadas**: *Som do PC* e *Microfone* (o editor para cortar e desligar faixas vem na próxima etapa).
+- Usa o **chip de vídeo da placa**: no teste com o GTA aberto numa GTX 1070, a placa ficou com a mesma carga, o processador subiu 0,2% e nenhum quadro foi perdido. Placas AMD e Intel usam o codificador delas (ainda não testado).
+- Som e imagem sincronizados: no teste com flash + clique, a diferença ficou abaixo de 1 quadro.
+- Os arquivos vão para a pasta **`Katana Clipes`** dentro da sua pasta de usuário.
+
+> **Privacidade:** os últimos minutos ficam numa pasta temporária (`%LOCALAPPDATA%\Katana\clipbuf`), sempre reescrita por cima, e são apagados quando você desliga o módulo. Nada sai do seu computador.
+
+O Katana usa o [FFmpeg](https://ffmpeg.org) (licença LGPL, build de [BtbN](https://github.com/BtbN/FFmpeg-Builds)) para gravar e montar os vídeos. A licença vai junto, na pasta `ffmpeg`.
 
 ## 🎚️ Perfis de Áudio
 
@@ -106,6 +121,7 @@ katana/
   modules/          um pacote por ferramenta (subclasse de core.modules.Module)
     clean_mic/      Microfone Limpo: dsp.py (filtros) + rnnoise.py (ponte para a DLL do RNNoise)
     replay/         Replay de Áudio: worker.py (processo separado que guarda o som na memória)
+    clips/          Clipes: recorder.py (FFmpeg gravando a tela em pedaços de 1 s + montagem do MP4)
     audio_profiles/ Perfis de Áudio: devworker.py (processo separado que fala com o Windows via pycaw)
   core/hotkeys.py   atalhos globais via RegisterHotKey
   core/webmem.py    janela escondida na bandeja devolve memória (~150 → ~80 MB)
@@ -124,8 +140,11 @@ tools/make_icon.py  gera o ícone
   - `tests\replay_test.py`: Replay com bipes sintéticos (salva e confere MP3/WAV), captura real só medindo níveis, e atalhos.
   - `tests\profiles_real_noop.py`: troca o áudio do Windows de verdade para o mesmo estado atual (confere a troca sem mudar nada).
   - `tests\memory_idle.py`: mede a memória da janela aberta e escondida.
+  - `tests\clips_sync.py`: monta clipes com imagem e som de teste e mede a sincronia (sem gravar a sua tela).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
+- `set KATANA_CLIPS_FAKE=1`: os Clipes gravam uma imagem de teste em vez da tela.
+- Para rodar do código, os Clipes precisam do FFmpeg em `vendor\ffmpeg` (BtbN, `ffmpeg-n8.1-latest-win64-lgpl-8.1.zip`; a versão *master* exige driver NVIDIA 610+).
 
 ## Licença
 
