@@ -39,3 +39,45 @@ def set_idle(window, idle: bool) -> None:
         _run_on_ui(window, do)
     except Exception:
         log.debug("set_idle falhou", exc_info=True)
+
+
+CLIPS_HOST = "clipes.katana"
+
+
+def map_clips(window, folder) -> bool:
+    """Deixa a janela tocar os clipes em https://clipes.katana/<arquivo> (a página vem de http://127.0.0.1,
+    que não pode abrir file://). Só esta janela enxerga esse endereço; nada abre porta no PC.
+    Só vale para páginas carregadas DEPOIS: quem chama recarrega a página uma vez."""
+    done = {"ok": False}
+
+    def do():
+        try:
+            core = window.native.browser.webview.CoreWebView2
+            if core is None:
+                return
+            from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind as Kind
+            try:
+                core.ClearVirtualHostNameToFolderMapping(CLIPS_HOST)
+            except Exception:
+                pass
+            core.SetVirtualHostNameToFolderMapping(CLIPS_HOST, str(folder), Kind.DenyCors)
+            done["ok"] = True
+        except Exception:
+            log.warning("player dos clipes indisponível", exc_info=True)
+
+    try:
+        _run_on_ui(window, do)
+    except Exception:
+        log.debug("map_clips falhou", exc_info=True)
+    return done["ok"]
+
+
+def reload(window) -> None:
+    def do():
+        core = window.native.browser.webview.CoreWebView2
+        if core is not None:
+            core.Reload()
+    try:
+        _run_on_ui(window, do)
+    except Exception:
+        log.debug("reload falhou", exc_info=True)

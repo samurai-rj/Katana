@@ -23,6 +23,7 @@ $$("#nav button").forEach((b) =>
   b.addEventListener("click", () => {
     $$("#nav button").forEach((x) => x.classList.toggle("on", x === b));
     $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + b.dataset.page));
+    if (b.dataset.page === "library") loadLibrary();
   })
 );
 
@@ -328,6 +329,134 @@ function renderModules(list) {
   for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
 }
 
+
+// ------------------------------------------------------------ biblioteca de clipes
+const LIB = { rev: null, loaded: false, list: [], thumbs: new Map() };
+const libOpen = () => $("#page-library").classList.contains("on");
+const fmtDur = (s) => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : b < 1e6 ? "menos de 1 MB" : Math.round(b / 1e6) + " MB");
+const fmtDate = (t) => {
+  const d = new Date(t * 1000), now = new Date();
+  const hm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `Hoje, ${hm}`;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `Ontem, ${hm}`;
+  return `${d.toLocaleDateString("pt-BR")}, ${hm}`;
+};
+
+async function loadLibrary() {
+  try {
+    const r = await api().list_clips();
+    LIB.loaded = true;
+    LIB.rev = r.rev;
+    LIB.list = r.clips;
+    renderLibrary();
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+
+function clipCard(c) {
+  const el = document.createElement("article");
+  el.className = "clip";
+  el.dataset.name = c.name;
+  el.innerHTML = `
+    <div class="thumb"><span class="play"></span><span class="dur"></span></div>
+    <div class="body"><div class="name"></div><div class="meta"></div><div class="tracks"></div></div>
+    <div class="acts">
+      <button class="btn icon" data-act="rename" title="Renomear">✎</button>
+      <button class="btn icon" data-act="reveal" title="Mostrar na pasta">📁</button>
+      <button class="btn icon danger" data-act="delete" title="Apagar (vai para a Lixeira)">✕</button>
+    </div>`;
+  $(".dur", el).textContent = fmtDur(c.dur);
+  $(".name", el).textContent = c.title;
+  $(".name", el).title = c.title;
+  const q = c.h ? `${c.h}p${c.fps ? c.fps : ""}` : "";
+  $(".meta", el).textContent = [fmtDate(c.mtime), fmtSize(c.size), q].filter(Boolean).join(" · ");
+  const tr = $(".tracks", el);
+  for (const t of c.tracks) {
+    const s = document.createElement("span");
+    s.textContent = t;
+    tr.appendChild(s);
+  }
+  const th = $(".thumb", el);
+  const key = c.name + "|" + c.size + "|" + c.mtime;
+  if (LIB.thumbs.has(key)) th.style.backgroundImage = `url(${LIB.thumbs.get(key)})`;
+  else
+    api().clip_thumb(c.name).then((u) => {
+      LIB.thumbs.set(key, u);
+      th.style.backgroundImage = `url(${u})`;
+    }).catch(() => {});
+  th.addEventListener("click", () => openPlayer(c));
+  return el;
+}
+
+function renderLibrary() {
+  const grid = $("#lib-grid");
+  grid.innerHTML = "";
+  for (const c of LIB.list) grid.appendChild(clipCard(c));
+  $("#lib-empty").hidden = LIB.list.length > 0;
+  const total = LIB.list.reduce((a, c) => a + c.size, 0);
+  $("#lib-sum").textContent = LIB.list.length
+    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} · só neste PC, nada é enviado para a internet.`
+    : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
+}
+
+$("#lib-grid").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const name = b.closest(".clip").dataset.name;
+  const c = LIB.list.find((x) => x.name === name);
+  const act = b.dataset.act;
+  let arg = null;
+  if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
+  if (act === "rename") {
+    arg = prompt("Novo nome do clipe:", c.title);
+    if (!arg || arg === c.title) return;
+  }
+  b.disabled = true;
+  try {
+    await api().clip_action(name, act, arg);
+    if (act !== "reveal") await loadLibrary();
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    b.disabled = false;
+  }
+});
+$("#lib-folder").addEventListener("click", () => api().clip_action("", "folder"));
+
+let playing = null;
+function openPlayer(c) {
+  playing = c;
+  $("#player-title").textContent = c.title;
+  $("#player-info").textContent = `${fmtDur(c.dur)} · ${fmtSize(c.size)}` +
+    (c.tracks.length > 1 ? ` · tocando a faixa "${c.tracks[0]}" (as separadas ficam para o editor)` : "");
+  const v = $("#player-video");
+  v.src = c.url;
+  $("#player").hidden = false;
+  v.play().catch(() => {});
+}
+function closePlayer() {
+  const v = $("#player-video");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+  $("#player").hidden = true;
+  playing = null;
+}
+$("#player-close").addEventListener("click", closePlayer);
+$("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
+$("#player-ext").addEventListener("click", () => {
+  const c = playing;
+  closePlayer();
+  if (c) api().clip_action(c.name, "open").catch((e) => toast(errText(e)));
+});
+$("#player-video").addEventListener("error", () => {
+  if (playing) toast("Não deu para tocar aqui. Use \"Abrir no player do Windows\".");
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden) closePlayer(); });
+
 // ------------------------------------------------------------ configurações
 $("#set-startup").addEventListener("change", async (e) => render(await api().set_startup(e.target.checked)));
 $("#set-open").addEventListener("change", async (e) => render(await api().set_open_on_start(e.target.checked)));
@@ -349,6 +478,7 @@ function render(st) {
   $("#set-startup").checked = st.app.startup;
   $("#set-open").checked = st.app.open_on_start;
   $("#data-path").textContent = st.paths.data;
+  if (st.library && LIB.loaded && st.library.rev !== LIB.rev && libOpen()) loadLibrary();   // clipe novo/apagado
 }
 
 window.katana = { render, live };

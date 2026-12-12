@@ -22,6 +22,7 @@
 
   <nav id="nav">
     <button data-page="modules" class="on"><i data-icon="grid"></i>Módulos</button>
+    <button data-page="library"><i data-icon="clips"></i>Clipes</button>
     <button data-page="settings"><i data-icon="gear"></i>Configurações</button>
     <button data-page="about"><i data-icon="info"></i>Sobre</button>
   </nav>
@@ -40,6 +41,23 @@
       <p>Cada ferramenta liga e desliga sozinha. O que você deixar ligado volta ligado na próxima vez.</p>
     </header>
     <div id="mods" class="mods"></div>
+  </section>
+
+  <!-- CLIPES -->
+  <section class="page" id="page-library">
+    <header class="lib-head">
+      <div>
+        <h1>Clipes</h1>
+        <p id="lib-sum">Seus clipes ficam só neste PC. Nada é enviado para a internet.</p>
+      </div>
+      <button class="btn" id="lib-folder">Abrir pasta</button>
+    </header>
+    <div id="lib-grid" class="lib-grid"></div>
+    <div id="lib-empty" class="lib-empty" hidden>
+      <i data-icon="clips"></i>
+      <b>Nenhum clipe ainda</b>
+      <span>Ligue o módulo <b>Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
+    </div>
   </section>
 
   <!-- CONFIGURAÇÕES -->
@@ -89,6 +107,14 @@
     </div>
   </section>
 </main>
+
+<div id="player" class="player" hidden>
+  <div class="player-box">
+    <div class="player-top"><b id="player-title"></b><button class="btn icon" id="player-close" title="Fechar (Esc)">✕</button></div>
+    <video id="player-video" controls></video>
+    <div class="player-foot"><span id="player-info"></span><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
+  </div>
+</div>
 
 <div id="toast" hidden></div>
 <script src="app.js"></script>

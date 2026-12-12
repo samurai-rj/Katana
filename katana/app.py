@@ -59,6 +59,32 @@ class Api:
         if isinstance(url, str) and url.startswith("https://"):
             os.startfile(url)
 
+    # ---- biblioteca de clipes (funciona com o módulo Clipes desligado: é só a pasta)
+    def list_clips(self) -> dict:
+        from .modules.clips import library
+        return {"clips": library.list_clips(), "folder": str(paths.CLIPS), "rev": library.rev()}
+
+    def clip_thumb(self, name: str) -> str:
+        from .modules.clips import library
+        return library.thumb(name)
+
+    def clip_action(self, name: str, act: str, arg=None):
+        from .modules.clips import library
+        if act == "delete":
+            library.delete(name)
+        elif act == "rename":
+            return library.rename(name, arg)
+        elif act == "reveal":
+            library.reveal(name)
+        elif act == "open":
+            library.open_external(name)
+        elif act == "folder":
+            paths.CLIPS.mkdir(parents=True, exist_ok=True)
+            os.startfile(paths.CLIPS)
+        else:
+            raise ValueError(act)
+        return None
+
     def hide(self) -> None:
         self._app.hide()
 
@@ -76,6 +102,7 @@ class App:
         self.loaded = False
         self._push_pending = False
         self._push_lock = threading.Lock()
+        self._clips_mapped = False
 
         appcfg = self.config["app"]
         visible = appcfg["first_run"] or (not tray_only and appcfg["open_on_start"])
@@ -103,7 +130,15 @@ class App:
                 "open_on_start": bool(self.config["app"]["open_on_start"]),
             },
             "paths": {"data": str(paths.DATA)},
+            "library": {"rev": self._lib_rev()},
         }
+
+    @staticmethod
+    def _lib_rev() -> int:
+        try:
+            return paths.CLIPS.stat().st_mtime_ns
+        except OSError:
+            return 0
 
     def _changed(self) -> None:
         self.tray.refresh()
@@ -131,6 +166,15 @@ class App:
 
     # ------------------------------------------------------------ janela
     def _on_loaded(self) -> None:
+        if not self._clips_mapped:            # player dos clipes: liga o endereço e recarrega a página 1 vez
+            self._clips_mapped = True
+            try:
+                paths.CLIPS.mkdir(parents=True, exist_ok=True)
+                if webmem.map_clips(self.window, paths.CLIPS):
+                    webmem.reload(self.window)
+                    return                    # o "loaded" vem de novo quando recarregar
+            except Exception:
+                log.debug("player dos clipes", exc_info=True)
         self.loaded = True
         if not self.visible:        # abriu direto na bandeja (início com o Windows)
             threading.Timer(1.0, lambda: (not self.visible) and webmem.set_idle(self.window, True)).start()
