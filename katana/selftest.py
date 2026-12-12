@@ -135,6 +135,32 @@ def run(out: str) -> int:
         return f"ffmpeg ok, codificador {enc}"
     _check(r, "clipes (FFmpeg + codificador)", clips_ok)
 
+    def procloop_ok():
+        import threading
+        res: dict = {}
+
+        def run():                      # numa thread própria (COM multithread), como no worker
+            try:
+                from .core import procloop
+                cap = procloop.ProcessCapture(os.getpid(), procloop.INCLUDE)   # o próprio Katana: só silêncio
+                time.sleep(0.3)
+                x, _ = cap.read(200)
+                cap.close()
+                res["ok"] = f"captura por programa ok ({0 if x is None else len(x)} amostras)"
+            except Exception as e:  # noqa: BLE001
+                res["err"] = e
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(10)
+        if "err" in res:
+            raise res["err"]
+        if "ok" not in res:
+            raise RuntimeError("não respondeu")
+        return res["ok"]
+
+    _check(r, "som do jogo (captura por programa)", procloop_ok)
+
     summary = {"version": __version__, "frozen": paths.FROZEN, "exe": sys.executable,
                "ok": all(v["ok"] for v in r.values()), "checks": r}
     Path(out).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

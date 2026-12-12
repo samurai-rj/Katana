@@ -233,7 +233,11 @@ def _fake_game(stop: threading.Event) -> None:
 def watch_games() -> None:
     """Acha o jogo (janela em tela cheia) e grava o som dele à parte, e o resto também à parte.
     Continua com o mesmo jogo mesmo se a pessoa der Alt+Tab; só troca se OUTRO jogo ficar em tela cheia."""
-    from ...core import procloop as pl
+    try:
+        from ...core import procloop as pl
+    except Exception as e:  # noqa: BLE001
+        print(f"log captura por programa indisponível: {e}", flush=True)
+        return
     stop: threading.Event | None = None
     while True:
         time.sleep(1.0)
