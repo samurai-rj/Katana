@@ -33,6 +33,9 @@ class Api:
     def get_state(self) -> dict:
         return self._app.state()
 
+    def page_ready(self) -> bool:
+        return self._app.page_ready()
+
     def set_module(self, mid: str, on: bool) -> dict:
         self._app.registry.set_enabled(mid, bool(on))
         return self._app.state()
@@ -85,6 +88,27 @@ class Api:
             raise ValueError(act)
         return None
 
+    # ---- editor
+    def edit_info(self, name: str) -> dict:
+        from .modules.clips import editor
+        return editor.info(name)
+
+    def edit_strip(self, name: str) -> str:
+        from .modules.clips import editor
+        return editor.filmstrip(name)
+
+    def edit_preview(self, name: str, tracks: list) -> str:
+        from .modules.clips import editor
+        return editor.preview_audio(name, tracks or [])
+
+    def edit_export(self, name: str, start: float, end: float, tracks: list, title: str = "") -> str:
+        from .modules.clips import editor
+        return editor.export(name, start, end, tracks or [], title)
+
+    def edit_progress(self) -> dict:
+        from .modules.clips import editor
+        return dict(editor.progress)
+
     def hide(self) -> None:
         self._app.hide()
 
@@ -102,7 +126,7 @@ class App:
         self.loaded = False
         self._push_pending = False
         self._push_lock = threading.Lock()
-        self._clips_mapped = False
+        self._map_state: str | None = None
 
         appcfg = self.config["app"]
         visible = appcfg["first_run"] or (not tray_only and appcfg["open_on_start"])
@@ -166,18 +190,34 @@ class App:
 
     # ------------------------------------------------------------ janela
     def _on_loaded(self) -> None:
-        if not self._clips_mapped:            # player dos clipes: liga o endereço e recarrega a página 1 vez
-            self._clips_mapped = True
-            try:
-                paths.CLIPS.mkdir(parents=True, exist_ok=True)
-                if webmem.map_clips(self.window, paths.CLIPS):
-                    webmem.reload(self.window)
-                    return                    # o "loaded" vem de novo quando recarregar
-            except Exception:
-                log.debug("player dos clipes", exc_info=True)
+        # 1ª carga: a página pede page_ready() e recarrega (ver lá); só a carga seguinte conta
+        if self._map_state is not None:
+            self._mark_loaded()
+
+    def _mark_loaded(self) -> None:
+        if self.loaded:
+            return
         self.loaded = True
         if not self.visible:        # abriu direto na bandeja (início com o Windows)
             threading.Timer(1.0, lambda: (not self.visible) and webmem.set_idle(self.window, True)).start()
+
+    def page_ready(self) -> bool:
+        """A página chama isto antes de tudo. Na 1ª vez liga o endereço interno do player dos clipes, que
+        só vale para páginas carregadas depois: devolve True e a página se recarrega (sem pedido pendente)."""
+        if self._map_state is None:
+            ok = False
+            try:
+                from .modules.clips.editor import PREVIEW
+                paths.CLIPS.mkdir(parents=True, exist_ok=True)
+                PREVIEW.mkdir(parents=True, exist_ok=True)
+                ok = webmem.map_clips(self.window, paths.CLIPS, PREVIEW)
+            except Exception:
+                log.debug("player dos clipes", exc_info=True)
+            self._map_state = "ok" if ok else "falhou"
+            if ok:
+                return True
+        self._mark_loaded()
+        return False
 
     def _on_closing(self):
         if self.quitting:

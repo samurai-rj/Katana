@@ -106,6 +106,26 @@ def driver(app):
             grab(app, "katana-player")
             js("document.querySelector('#player-close').click()")
             time.sleep(0.3)
+            # editor: abre o 1º clipe que tem 'Jogo', desliga 'Outros sons', escolhe um trecho e toca
+            js("[...document.querySelectorAll('.clip')].find(e => e.textContent.includes('Outros sons'))"
+               ".querySelector('[data-act=edit]').click()")
+            time.sleep(2)
+            js("[...document.querySelectorAll('.ed-track')].find(e => e.textContent.includes('Outros sons'))"
+               ".querySelector('input').click()")
+            js("ED.a = ED.info.dur * 0.2; ED.b = ED.info.dur * 0.8; edSeek(ED.a); edToggle()")
+            time.sleep(1.5)
+            st = js("(() => { const v = edV(), a = edA(); return {video: +v.currentTime.toFixed(2), audio: +a.currentTime.toFixed(2),"
+                    " tocando: !v.paused && !a.paused, mudo: v.muted, prev: a.getAttribute('src'), err: v.error && v.error.code}; })()")
+            print("editor:", st)
+            grab(app, "katana-editor")
+            n0 = js("document.querySelectorAll('.clip').length")
+            js("document.querySelector('#ed-export').click()")
+            t0 = time.time()
+            while time.time() - t0 < 30 and not js("document.querySelector('#editor').hidden"):
+                time.sleep(0.3)
+            time.sleep(1.5)
+            print("exportou pela tela:", js("document.querySelector('#editor').hidden"), f"em {time.time() - t0:.1f} s,",
+                  "clipes", n0, "->", js("document.querySelectorAll('.clip').length"), "| aviso:", js("document.querySelector('#toast').textContent"))
             js("document.querySelector('[data-page=modules]').click()")
         grab(app, "katana-modulos")
         js("document.querySelector('.content, main')?.scrollBy(0, 2000); window.scrollBy(0, 2000)")

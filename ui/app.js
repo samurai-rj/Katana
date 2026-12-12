@@ -176,7 +176,9 @@ function updateProfiles(el, f) {
         <button class="btn icon" data-act="up" title="Subir">↑</button>
         <button class="btn icon" data-act="down" title="Descer">↓</button>
         <button class="btn icon" data-act="update" title="Trocar pelo áudio atual">⟳</button>
-        <button class="btn icon" data-act="rename" title="Renomear">✎</button>
+        <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
+      <span class="ed-sp"></span>
+      <button class="btn icon" data-act="rename" title="Renomear">✎</button>
         <button class="btn icon danger" data-act="delete" title="Excluir">✕</button>
       </div>`;
     $(".pname", row).textContent = p.name;
@@ -364,6 +366,8 @@ function clipCard(c) {
     <div class="thumb"><span class="play"></span><span class="dur"></span></div>
     <div class="body"><div class="name"></div><div class="meta"></div><div class="tracks"></div></div>
     <div class="acts">
+      <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
+      <span class="ed-sp"></span>
       <button class="btn icon" data-act="rename" title="Renomear">✎</button>
       <button class="btn icon" data-act="reveal" title="Mostrar na pasta">📁</button>
       <button class="btn icon danger" data-act="delete" title="Apagar (vai para a Lixeira)">✕</button>
@@ -408,6 +412,7 @@ $("#lib-grid").addEventListener("click", async (e) => {
   const name = b.closest(".clip").dataset.name;
   const c = LIB.list.find((x) => x.name === name);
   const act = b.dataset.act;
+  if (act === "edit") return openEditor(c);
   let arg = null;
   if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
   if (act === "rename") {
@@ -431,7 +436,7 @@ function openPlayer(c) {
   playing = c;
   $("#player-title").textContent = c.title;
   $("#player-info").textContent = `${fmtDur(c.dur)} · ${fmtSize(c.size)}` +
-    (c.tracks.length > 1 ? ` · tocando a faixa "${c.tracks[0]}" (as separadas ficam para o editor)` : "");
+    (c.tracks.length > 1 ? ` · tocando a faixa "${c.tracks[0]}"` : "");
   const v = $("#player-video");
   v.src = c.url;
   $("#player").hidden = false;
@@ -447,6 +452,7 @@ function closePlayer() {
 }
 $("#player-close").addEventListener("click", closePlayer);
 $("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
+$("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
 $("#player-ext").addEventListener("click", () => {
   const c = playing;
   closePlayer();
@@ -455,7 +461,202 @@ $("#player-ext").addEventListener("click", () => {
 $("#player-video").addEventListener("error", () => {
   if (playing) toast("Não deu para tocar aqui. Use \"Abrir no player do Windows\".");
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden) closePlayer(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden && $("#editor").hidden) closePlayer(); });
+
+// ------------------------------------------------------------ editor de clipes
+const ED = { info: null, a: 0, b: 0, on: new Set(), drag: null, prevKey: "", busy: false };
+const edV = () => $("#ed-video");
+const edA = () => $("#ed-audio");
+const fmtT = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60); const s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; };
+
+async function openEditor(c) {
+  if (playing) closePlayer();
+  let inf;
+  try {
+    inf = await api().edit_info(c.name);
+  } catch (e) {
+    return toast(errText(e));
+  }
+  Object.assign(ED, { info: inf, a: 0, b: inf.dur, on: new Set(inf.tracks.map((t) => t.idx)), prevKey: "" });
+  $("#ed-title").value = `${inf.title} (editado)`;
+  $("#ed-strip").style.backgroundImage = "";
+  api().edit_strip(c.name).then((u) => ($("#ed-strip").style.backgroundImage = `url(${u})`)).catch(() => {});
+  const box = $("#ed-tracks");
+  box.innerHTML = "";
+  for (const t of inf.tracks) {
+    const row = document.createElement("label");
+    row.className = "ed-track";
+    row.innerHTML = '<span class="nm"></span><span class="switch small"><input type="checkbox" checked><i></i></span>';
+    $(".nm", row).textContent = t.name;
+    $("input", row).addEventListener("change", (e) => {
+      e.target.checked ? ED.on.add(t.idx) : ED.on.delete(t.idx);
+      row.classList.toggle("off", !e.target.checked);
+      edPreview();
+    });
+    box.appendChild(row);
+  }
+  $("#ed-note").textContent = inf.tracks.length
+    ? (inf.has_mix ? 'A faixa "Tudo junto" é refeita só com as faixas ligadas.' : 'O clipe editado ganha uma faixa "Tudo junto" com as faixas ligadas.')
+    : "Este clipe não tem som.";
+  $("#ed-prog").hidden = true;
+  $("#ed-export").disabled = false;
+  const v = edV();
+  v.src = inf.url;
+  v.currentTime = 0;
+  $("#editor").hidden = false;
+  edPreview();
+  edDraw();
+}
+
+function closeEditor() {
+  if (ED.busy) return toast("Espere terminar de salvar o clipe editado.");
+  const v = edV(), a = edA();
+  v.pause(); a.pause();
+  v.removeAttribute("src"); a.removeAttribute("src");
+  v.load(); a.load();
+  $("#editor").hidden = true;
+  ED.info = null;
+}
+
+async function edPreview() {
+  const inf = ED.info;
+  if (!inf) return;
+  const on = [...ED.on].sort((x, y) => x - y);
+  const key = on.join(",");
+  if (key === ED.prevKey) return;
+  ED.prevKey = key;
+  const v = edV(), a = edA();
+  const wasPlaying = !v.paused;
+  if (!inf.tracks.length) { v.muted = true; return; }
+  // todas ligadas num clipe com "Tudo junto": o próprio vídeo já toca a mistura certa
+  if (inf.has_mix && on.length === inf.tracks.length) {
+    a.pause(); a.removeAttribute("src"); a.load();
+    v.muted = false;
+    return;
+  }
+  v.muted = true;
+  if (!on.length) { a.pause(); a.removeAttribute("src"); a.load(); return; }
+  try {
+    const url = await api().edit_preview(inf.name, on);
+    if (ED.prevKey !== key || !ED.info) return;            // mudou de novo enquanto preparava
+    a.src = url;
+    a.currentTime = v.currentTime;
+    if (wasPlaying || !v.paused) a.play().catch(() => {});
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+
+const edHasAudio = () => !!edA().getAttribute("src");
+
+function edDraw() {
+  const inf = ED.info;
+  if (!inf) return;
+  const d = inf.dur || 1, v = edV();
+  const pa = (ED.a / d) * 100, pb = (ED.b / d) * 100;
+  Object.assign($("#ed-sel").style, { left: pa + "%", width: pb - pa + "%" });
+  $("#ed-dim-l").style.width = pa + "%";
+  $("#ed-dim-r").style.width = 100 - pb + "%";
+  $("#ed-head").style.left = (v.currentTime / d) * 100 + "%";
+  $("#ed-time").textContent = `${fmtT(v.currentTime)} / ${fmtT(d)}`;
+  $("#ed-range").innerHTML = `Trecho: <b>${fmtT(ED.a)}</b> até <b>${fmtT(ED.b)}</b> · <b>${(ED.b - ED.a).toFixed(1).replace(".", ",")} s</b>`;
+  $("#ed-play").classList.toggle("on", !v.paused);
+}
+
+function edSeek(t) {
+  const v = edV();
+  v.currentTime = Math.max(0, Math.min(ED.info.dur, t));
+  if (edHasAudio()) edA().currentTime = v.currentTime;
+  edDraw();
+}
+
+function edToggle() {
+  const v = edV(), a = edA();
+  if (v.paused) {
+    if (v.currentTime < ED.a || v.currentTime >= ED.b - 0.05) edSeek(ED.a);
+    v.play().catch(() => {});
+    if (edHasAudio()) { a.currentTime = v.currentTime; a.play().catch(() => {}); }
+  } else {
+    v.pause(); a.pause();
+  }
+  edDraw();
+}
+
+const edTimeAt = (e) => {
+  const r = $("#ed-tl").getBoundingClientRect();
+  return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * ED.info.dur;
+};
+const MIN_LEN = 0.5;
+$("#ed-tl").addEventListener("pointerdown", (e) => {
+  if (!ED.info) return;
+  const h = e.target.dataset && e.target.dataset.h;
+  ED.drag = h || "seek";
+  $("#ed-tl").setPointerCapture(e.pointerId);
+  if (!h) edSeek(edTimeAt(e));
+});
+$("#ed-tl").addEventListener("pointermove", (e) => {
+  if (!ED.drag || !ED.info) return;
+  const t = edTimeAt(e);
+  if (ED.drag === "in") { ED.a = Math.min(t, ED.b - MIN_LEN); edSeek(ED.a); }
+  else if (ED.drag === "out") { ED.b = Math.max(t, ED.a + MIN_LEN); edSeek(ED.b); }
+  else edSeek(t);
+});
+$("#ed-tl").addEventListener("pointerup", () => (ED.drag = null));
+$("#ed-play").addEventListener("click", edToggle);
+$("#ed-set-in").addEventListener("click", () => { ED.a = Math.min(edV().currentTime, ED.b - MIN_LEN); edDraw(); });
+$("#ed-set-out").addEventListener("click", () => { ED.b = Math.max(edV().currentTime, ED.a + MIN_LEN); edDraw(); });
+$("#ed-close").addEventListener("click", closeEditor);
+edV().addEventListener("timeupdate", () => {
+  const v = edV(), a = edA();
+  if (!ED.info) return;
+  if (!v.paused && v.currentTime >= ED.b) { v.pause(); a.pause(); edSeek(ED.b); }
+  if (!v.paused && edHasAudio() && Math.abs(a.currentTime - v.currentTime) > 0.08) a.currentTime = v.currentTime;
+  edDraw();
+});
+edV().addEventListener("pause", edDraw);
+edV().addEventListener("play", edDraw);
+edV().addEventListener("error", () => { if (ED.info) toast("Não deu para abrir o vídeo no editor."); });
+
+$("#ed-export").addEventListener("click", async () => {
+  if (!ED.info || ED.busy) return;
+  const v = edV(), a = edA();
+  v.pause(); a.pause();
+  ED.busy = true;
+  const btn = $("#ed-export");
+  btn.disabled = true;
+  btn.textContent = "Salvando…";
+  const bar = $("#ed-prog");
+  bar.hidden = false;
+  $("i", bar).style.width = "0%";
+  const timer = setInterval(async () => {
+    try { const p = await api().edit_progress(); $("i", bar).style.width = p.pct + "%"; } catch (e) { /* ignora */ }
+  }, 300);
+  try {
+    const out = await api().edit_export(ED.info.name, ED.a, ED.b, [...ED.on], $("#ed-title").value);
+    $("i", bar).style.width = "100%";
+    ED.busy = false;
+    toast(`Clipe editado salvo: ${out}`);
+    closeEditor();
+    await loadLibrary();
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    clearInterval(timer);
+    ED.busy = false;
+    btn.disabled = false;
+    btn.textContent = "Salvar clipe editado";
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ($("#editor").hidden || e.target.id === "ed-title") return;
+  if (e.key === "Escape") closeEditor();
+  else if (e.key === " ") { e.preventDefault(); edToggle(); }
+  else if (e.key.toLowerCase() === "i") $("#ed-set-in").click();
+  else if (e.key.toLowerCase() === "o") $("#ed-set-out").click();
+  else if (e.key === "ArrowLeft") edSeek(edV().currentTime - (e.shiftKey ? 1 : 1 / 30));
+  else if (e.key === "ArrowRight") edSeek(edV().currentTime + (e.shiftKey ? 1 : 1 / 30));
+});
 
 // ------------------------------------------------------------ configurações
 $("#set-startup").addEventListener("change", async (e) => render(await api().set_startup(e.target.checked)));
@@ -489,4 +690,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey && ["r", "p", "f", "u"].includes(e.key.toLowerCase())) || e.key === "F5") e.preventDefault();
 });
 
-window.addEventListener("pywebviewready", async () => render(await api().get_state()));
+window.addEventListener("pywebviewready", async () => {
+  if (await api().page_ready()) return location.reload();   // 1ª vez: liga o player dos clipes e recarrega
+  render(await api().get_state());
+});

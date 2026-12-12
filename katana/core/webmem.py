@@ -42,9 +42,10 @@ def set_idle(window, idle: bool) -> None:
 
 
 CLIPS_HOST = "clipes.katana"
+PREVIEW_HOST = "clipes-previa.katana"
 
 
-def map_clips(window, folder) -> bool:
+def map_clips(window, folder, preview_folder=None) -> bool:
     """Deixa a janela tocar os clipes em https://clipes.katana/<arquivo> (a página vem de http://127.0.0.1,
     que não pode abrir file://). Só esta janela enxerga esse endereço; nada abre porta no PC.
     Só vale para páginas carregadas DEPOIS: quem chama recarrega a página uma vez."""
@@ -61,6 +62,12 @@ def map_clips(window, folder) -> bool:
             except Exception:
                 pass
             core.SetVirtualHostNameToFolderMapping(CLIPS_HOST, str(folder), Kind.DenyCors)
+            if preview_folder is not None:              # som de prévia do editor
+                try:
+                    core.ClearVirtualHostNameToFolderMapping(PREVIEW_HOST)
+                except Exception:
+                    pass
+                core.SetVirtualHostNameToFolderMapping(PREVIEW_HOST, str(preview_folder), Kind.DenyCors)
             done["ok"] = True
         except Exception:
             log.warning("player dos clipes indisponível", exc_info=True)

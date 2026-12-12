@@ -112,7 +112,46 @@
   <div class="player-box">
     <div class="player-top"><b id="player-title"></b><button class="btn icon" id="player-close" title="Fechar (Esc)">✕</button></div>
     <video id="player-video" controls></video>
-    <div class="player-foot"><span id="player-info"></span><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
+    <div class="player-foot"><span id="player-info"></span><span class="ed-sp"></span><button class="btn small" id="player-edit">✂ Editar</button><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
+  </div>
+</div>
+
+<div id="editor" class="editor" hidden>
+  <div class="ed-box">
+    <div class="ed-top">
+      <span class="ed-label">EDITAR</span>
+      <input id="ed-title" type="text" maxlength="120" spellcheck="false" title="Nome do clipe novo">
+      <button class="btn icon" id="ed-close" title="Fechar (Esc)">✕</button>
+    </div>
+    <div class="ed-main">
+      <div class="ed-left">
+        <div class="ed-video"><video id="ed-video" preload="auto"></video><audio id="ed-audio" preload="auto"></audio></div>
+        <div class="ed-ctl">
+          <button class="btn ed-play" id="ed-play" title="Tocar / pausar (espaço)"></button>
+          <span class="ed-time" id="ed-time">0:00.0</span>
+          <span class="ed-sp"></span>
+          <button class="btn small" id="ed-set-in" title="Começo do trecho no ponto atual (I)">⟦ Começo aqui</button>
+          <button class="btn small" id="ed-set-out" title="Fim do trecho no ponto atual (O)">Fim aqui ⟧</button>
+        </div>
+        <div class="ed-tl" id="ed-tl">
+          <div class="ed-strip" id="ed-strip"></div>
+          <div class="ed-dim l" id="ed-dim-l"></div><div class="ed-dim r" id="ed-dim-r"></div>
+          <div class="ed-sel" id="ed-sel"><i class="h l" data-h="in"></i><i class="h r" data-h="out"></i></div>
+          <div class="ed-head" id="ed-head"></div>
+        </div>
+        <div class="ed-range" id="ed-range"></div>
+      </div>
+      <div class="ed-right">
+        <h4>Faixas de som</h4>
+        <div id="ed-tracks" class="ed-tracks"></div>
+        <p class="ed-note" id="ed-note"></p>
+      </div>
+    </div>
+    <div class="ed-foot">
+      <span class="ed-hint">O original não muda: sai um clipe novo na mesma pasta.</span>
+      <div class="ed-prog" id="ed-prog" hidden><i></i></div>
+      <button class="btn primary" id="ed-export">Salvar clipe editado</button>
+    </div>
   </div>
 </div>
 

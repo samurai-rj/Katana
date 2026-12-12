@@ -59,8 +59,17 @@ while time.time() - t0 < 30 and not h:
     time.sleep(0.3)
     h = window()
 check("janela do Katana.exe abriu", h, f"{time.time() - t0:.1f} s")
-time.sleep(5)
-log = (data / "logs" / "katana.log").read_text(encoding="utf-8")
+LOGF = data / "logs" / "katana.log"
+need = ("módulo clean_mic ligado", "módulo replay ligado", "módulo audio_profiles ligado", "módulo clips ligado")
+t1 = time.time()
+while time.time() - t1 < 20:                       # os módulos ligam um depois do outro: espera até 20 s
+    log = LOGF.read_text(encoding="utf-8") if LOGF.exists() else ""
+    if all(n in log for n in need) or "Traceback" in log:
+        break
+    time.sleep(0.5)
+time.sleep(2)
+log = LOGF.read_text(encoding="utf-8")
+print(f"  info  módulos ligados em {time.time() - t1:.1f} s depois da janela")
 check("log diz 'empacotado'", "empacotado" in log)
 check("Microfone Limpo ligou", "módulo clean_mic ligado" in log)
 check("Replay ligou", "módulo replay ligado" in log)
@@ -68,7 +77,10 @@ check("Perfis de Áudio ligou", "módulo audio_profiles ligado" in log)
 check("Clipes ligou (FFmpeg gravando)", "módulo clips ligado" in log and any(k.name().lower() == "ffmpeg.exe" for k in psutil.Process(p.pid).children(recursive=True)))
 kids = psutil.Process(p.pid).children(recursive=True)
 check("worker do replay rodando", any("--worker" in " ".join(k.cmdline()) for k in kids), [k.name() for k in kids])
-check("sem erro no log", "Traceback" not in log and "não ligou" not in log)
+bad = "Traceback" in log or "não ligou" in log
+check("sem erro no log", not bad)
+if bad:
+    print("---- log ----\n" + log[-3000:])
 if h:
     win32gui.ShowWindow(h, win32con.SW_RESTORE)
     time.sleep(0.8)
