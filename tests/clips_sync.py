@@ -145,9 +145,54 @@ for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
     check(f"clipe {n}: atraso constante (não escorrega)", spread <= 0.005, f"variação {spread * 1000:.1f} ms")
     results.append(worst)
 
+# ---- a gravação cai no meio (como quando o jogo entra em tela cheia) e volta: o clipe não pode perder o antes
+time.sleep(3)
+ring.proc.kill()                                   # simula o Windows derrubando a captura
+ring.proc.wait(5)
+time.sleep(1.5)                                    # o vigia do módulo demora ~0,25-0,5 s; aqui, com folga
+ring.start(fps=60, quality="media", keep_secs=20, keep_old=True)
+time.sleep(5)
+t_end = time.time()
+segs = ring.take(t_end, 12)
+runs = sorted({sg.run for sg in segs})
+v0 = segs[0].t0
+dur_v = min(t_end, segs[-1].t1) - v0
+r = cmd(f"tracks {v0:.6f} {v0 + dur_v:.6f} 1.0 {TMP} 1")
+parts = r.split()
+audio = [(str(TMP / "mix.wav"), "Tudo junto")]
+audio += [(str(TMP / "game.wav"), "Jogo"), (str(TMP / "other.wav"), "Outros sons")] if parts[5] == "1" else \
+    [(str(TMP / "other.wav"), "Som do PC")]
+audio += [(str(TMP / "mic.wav"), "Microfone")]
+out = TMP / "clip-queda.mp4"
+dur = build_clip(segs, t_end, audio, out)
+vf = video_flashes(out)
+pcc = audio_clicks(out, 2 if parts[5] == "1" else 1)
+d_pc = pair(vf, pcc)
+dec = subprocess.run([str(paths.FFMPEG), "-v", "error", "-i", str(out), "-f", "null", "NUL"], capture_output=True, text=True)
+# o "null" do FFmpeg reclama de horários repetidos ao arredondar vídeo de quadros com horário real (aparece em
+# qualquer clipe, com ou sem queda); o que vale é o MP4 ter os horários sempre avançando e decodificar sem erro
+dec_err = "\n".join(ln for ln in dec.stderr.splitlines()
+                     if "non monotonically increasing dts to muxer" not in ln and "Last message repeated" not in ln)
+pk = subprocess.run([str(paths.FFPROBE), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=dts",
+                     "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
+dts = [int(v) for v in pk if v.lstrip("-").isdigit()]
+mono = all(b > a for a, b in zip(dts, dts[1:]))
+print(f"  info  clipe com queda: rodadas {runs}, {dur:.2f} s, flashes em {[round(x, 1) for x in vf]}")
+print(f"  info  atraso som-imagem (ms): {[round(x * 1000) for x in d_pc]}")
+check("queda: o clipe junta o antes e o depois da queda", len(runs) == 2, runs)
+check("queda: duração ≈ pedida (12 s)", 11.9 <= dur <= 13.1, f"{dur:.2f}")
+check("queda: tem imagem antes e depois do buraco", vf and vf[0] < 4 and vf[-1] > dur - 3, vf)
+check("queda: som continua junto da imagem (até 20 ms)", d_pc and max(abs(x) for x in d_pc) <= 0.020 and len(d_pc) == len(vf),
+      f"pior {max(abs(x) for x in d_pc) * 1000 if d_pc else 0:.0f} ms")
+check("queda: o MP4 abre sem erro e os quadros só avançam no tempo", dec.returncode == 0 and not dec_err.strip()
+      and mono and len(dts) > 100, f"{len(dts)} quadros {dec_err.strip()[-200:]}")
+
 time.sleep(14)
-check("só guarda os últimos ~20 s (pedaços antigos saem da lista)", ring.buffered <= 24, f"{ring.buffered:.1f} s")
-n_files = len(list((TMP / "buf").glob("*.ts")))
+check("rodada antiga apagada quando sai da lista", not (TMP / "buf" / f"r{runs[0]}").exists() or
+      any(sg.run == runs[0] for sg in ring.segs), [d.name for d in (TMP / "buf").iterdir()])
+check("só guarda os últimos ~20 s (pedaços antigos saem da lista)", len(ring.segs) <= ring.keep,
+      f"{len(ring.segs)} pedaços, {ring.buffered:.1f} s contando o buraco da queda")
+n_files = len(list((TMP / "buf").rglob("*.ts")))
 check("pasta temporária não cresce sem parar", n_files <= 20 + 3 + 30 + 1, f"{n_files} arquivos")
 ring.stop()
 p.stdin.write("quit\n")

@@ -38,6 +38,7 @@ class Seg:
     path: Path
     t0: float                  # horário (time.time()) do primeiro quadro
     t1: float                  # horário do fim
+    run: int = 0               # qual "rodada" do FFmpeg gravou (muda quando a gravação recomeça)
 
 
 # ---------------------------------------------------------------- qual codificador a placa tem
@@ -78,6 +79,12 @@ def _enc_args(enc: str, quality: str, fps: int) -> list[str]:
 
 
 class VideoRing:
+    """Grava a tela em pedaços de 1 s numa pasta temporária, guardando só os últimos minutos.
+
+    Se o FFmpeg cair (o Windows troca o modo da tela: jogo entrando/saindo de tela cheia, Alt+Tab,
+    resolução, tela do UAC...), start(keep_old=True) abre uma rodada NOVA numa subpasta e os pedaços já
+    gravados continuam valendo: o clipe sai com um pulinho no meio em vez de perder os minutos anteriores."""
+
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
         self.segs: collections.deque[Seg] = collections.deque()
@@ -88,19 +95,29 @@ class VideoRing:
         self.keep = 0
         self.encoder = ""
         self.started_at = 0.0
+        self.run = 0
+        self.run_size: dict[int, str] = {}       # rodada -> "1920x1080" (resolução da tela naquela rodada)
 
     # ------------------------------------------------------------ ligar/desligar
-    def start(self, fps: int = 60, quality: str = "alta", keep_secs: int = 120) -> None:
+    def start(self, fps: int = 60, quality: str = "alta", keep_secs: int = 120, keep_old: bool = False) -> None:
         if not paths.FFMPEG.exists():
             raise RuntimeError("FFmpeg não encontrado (pasta ffmpeg do Katana)")
         if self.alive:                              # nunca dois FFmpeg gravando ao mesmo tempo
-            self.stop()
+            self._end_proc()
         enc = pick_encoder()
         if not enc:
             raise RuntimeError("Nenhum codificador de vídeo funcionou nesta placa")
         self.encoder = enc
-        self._clean()
-        paths.CLIPBUF.mkdir(parents=True, exist_ok=True)
+        if not keep_old:
+            with self.cond:
+                self.segs.clear()
+            self.run_size.clear()
+            self._clean()
+        self.run += 1
+        run = self.run
+        folder = paths.CLIPBUF / f"r{run}"
+        folder.mkdir(parents=True, exist_ok=True)
+        self._prune()
         self.keep = int(keep_secs / SEG) + 3
         wrap = self.keep + 30                       # folga: um pedaço só é reescrito bem depois de sair da lista
         if FAKE:
@@ -118,17 +135,17 @@ class VideoRing:
                "-f", "segment", "-segment_time", str(SEG), "-segment_format", "mpegts",
                "-segment_wrap", str(wrap), "-reset_timestamps", "0",
                "-segment_list", "pipe:1", "-segment_list_type", "csv",
-               str(paths.CLIPBUF / "seg%04d.ts")]
-        self.segs.clear()
+               str(folder / "seg%04d.ts")]
         self.anchor = None
         self.err_tail.clear()
         self.started_at = time.time()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=NOWIN)
-        threading.Thread(target=self._read_err, args=(self.proc,), name="clips-ffmpeg-err", daemon=True).start()
-        threading.Thread(target=self._read_list, args=(self.proc,), name="clips-ffmpeg-list", daemon=True).start()
+        threading.Thread(target=self._read_err, args=(self.proc, run), name="clips-ffmpeg-err", daemon=True).start()
+        threading.Thread(target=self._read_list, args=(self.proc, run, folder), name="clips-ffmpeg-list",
+                         daemon=True).start()
 
-    def stop(self) -> None:
+    def _end_proc(self) -> None:
         p, self.proc = self.proc, None
         if p and p.poll() is None:
             try:
@@ -138,18 +155,38 @@ class VideoRing:
             except Exception:
                 p.kill()
                 p.wait(4)
+
+    def stop(self) -> None:
+        self._end_proc()
         with self.cond:
             self.segs.clear()
             self.cond.notify_all()
+        self.run_size.clear()
         self._clean()
 
     def _clean(self) -> None:
         if paths.CLIPBUF.exists():
             shutil.rmtree(paths.CLIPBUF, ignore_errors=True)
 
+    def _prune(self) -> None:
+        """Apaga as pastas de rodadas antigas que não têm mais nenhum pedaço na lista."""
+        with self.lock:
+            used = {sg.run for sg in self.segs} | {self.run}
+        if not paths.CLIPBUF.exists():
+            return
+        for d in paths.CLIPBUF.iterdir():
+            if d.is_dir() and d.name.startswith("r") and d.name[1:].isdigit() and int(d.name[1:]) not in used:
+                shutil.rmtree(d, ignore_errors=True)
+                self.run_size.pop(int(d.name[1:]), None)
+
     @property
     def alive(self) -> bool:
         return bool(self.proc and self.proc.poll() is None)
+
+    @property
+    def run_secs(self) -> float:
+        """Há quanto tempo a rodada atual está gravando (0 se caiu)."""
+        return time.time() - self.started_at if self.alive else 0.0
 
     @property
     def last_error(self) -> str:
@@ -157,34 +194,45 @@ class VideoRing:
         return (lines or list(self.err_tail) or ["?"])[-1].strip()
 
     # ------------------------------------------------------------ leitura do FFmpeg
-    def _read_err(self, p: subprocess.Popen) -> None:
+    def _read_err(self, p: subprocess.Popen, run: int) -> None:
         for line in p.stderr:
             self.err_tail.append(line.rstrip())
-            if self.anchor is None:
+            if self.anchor is None and run == self.run:
                 m = re.search(r"start: (-?\d+\.\d+)", line)
                 if m:
                     self.anchor = float(m.group(1))     # horário do 1º quadro = tempo 0 do vídeo
+            if run not in self.run_size and "Stream #0:0" in line and "Video:" in line:
+                m = re.search(r", (\d{2,5}x\d{2,5})", line)
+                if m:
+                    self.run_size[run] = m.group(1)
 
-    def _read_list(self, p: subprocess.Popen) -> None:
+    def _read_list(self, p: subprocess.Popen, run: int, folder: Path) -> None:
+        anchor = None
         for line in p.stdout:
             parts = line.strip().rsplit(",", 2)
             if len(parts) != 3:
                 continue
             for _ in range(50):                        # o "start:" aparece no stderr logo no começo
-                if self.anchor is not None:
+                if anchor is None and run == self.run:
+                    anchor = self.anchor
+                if anchor is not None:
                     break
                 time.sleep(0.02)
-            if self.anchor is None:
+            if anchor is None:
                 continue
             try:
                 name, s0, s1 = parts[0], float(parts[1]), float(parts[2])
             except ValueError:
                 continue
+            old_run_gone = False
             with self.cond:
-                self.segs.append(Seg(paths.CLIPBUF / Path(name).name, self.anchor + s0, self.anchor + s1))
+                self.segs.append(Seg(folder / Path(name).name, anchor + s0, anchor + s1, run))
                 while len(self.segs) > self.keep:
-                    self.segs.popleft()
+                    gone = self.segs.popleft()
+                    old_run_gone |= gone.run != run and (not self.segs or self.segs[0].run != gone.run)
                 self.cond.notify_all()
+            if old_run_gone:                           # o último pedaço de uma rodada antiga saiu: apaga a pasta
+                self._prune()
 
     # ------------------------------------------------------------ para salvar
     @property
@@ -198,7 +246,16 @@ class VideoRing:
         with self.cond:
             while (not self.segs or self.segs[-1].t1 < t_end - 0.05) and time.time() < deadline:
                 self.cond.wait(0.1)
-            return [s for s in self.segs if s.t1 > t_end - secs and s.t0 < t_end]
+            got = [s for s in self.segs if s.t1 > t_end - secs and s.t0 < t_end]
+        # se a resolução da tela mudou no meio (ex.: jogo em outra resolução), só junta o que tem a mesma
+        # resolução do trecho final: um MP4 com tamanhos diferentes não toca direito
+        if got:
+            last = self.run_size.get(got[-1].run)
+            i = len(got)
+            while i > 0 and self.run_size.get(got[i - 1].run) == last:
+                i -= 1
+            got = got[i:]
+        return got
 
 
 def build_clip(segs: list[Seg], t_end: float, audio: list[tuple[str, str]], out: Path) -> float:
@@ -206,8 +263,36 @@ def build_clip(segs: list[Seg], t_end: float, audio: list[tuple[str, str]], out:
     que os players tocam (padrão); as outras ficam separadas para o editor. Devolve a duração."""
     v0 = segs[0].t0
     dur = min(t_end, segs[-1].t1) - v0
-    cmd = [str(paths.FFMPEG), "-hide_banner", "-loglevel", "error", "-y",
-           "-i", "concat:" + "|".join(str(s.path) for s in segs)]
+    part = out.with_name("~" + out.stem + ".tmp")          # só vira .mp4 quando estiver completo
+    lst = out.with_name("~" + out.stem + ".txt")
+    tmp_parts: list[Path] = [lst]
+    if len({sg.run for sg in segs}) == 1:
+        video_in = ["-i", "concat:" + "|".join(str(sg.path) for sg in segs)]
+    else:
+        # a gravação caiu e voltou no meio. Cada rodada vira um .ts só (pedaços mpegts emendados byte a byte,
+        # como o concat: faz) e as rodadas entram no horário em que foram gravadas: a de antes "dura" até a
+        # volta (segura a última imagem), assim o som continua batendo com a imagem depois do buraco
+        groups: list[list[Seg]] = []
+        for sg in segs:
+            if groups and groups[-1][-1].run == sg.run:
+                groups[-1].append(sg)
+            else:
+                groups.append([sg])
+        lines = ["ffconcat version 1.0"]
+        for k, g in enumerate(groups):
+            gp = out.with_name(f"~{out.stem}.r{k}.ts")
+            tmp_parts.append(gp)
+            with open(gp, "wb") as fo:
+                for sg in g:
+                    with open(sg.path, "rb") as fi:
+                        shutil.copyfileobj(fi, fo, 1 << 20)
+            esc = str(gp).replace("'", "'\\''")
+            lines.append(f"file '{esc}'")
+            if k + 1 < len(groups):
+                lines.append(f"duration {max(g[-1].t1, groups[k + 1][0].t0) - g[0].t0:.6f}")
+        lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        video_in = ["-f", "concat", "-safe", "0", "-i", str(lst)]
+    cmd = [str(paths.FFMPEG), "-hide_banner", "-loglevel", "error", "-y", *video_in]
     for wav, _ in audio:
         cmd += ["-i", wav]
     cmd += ["-map", "0:v:0"]
@@ -217,10 +302,13 @@ def build_clip(segs: list[Seg], t_end: float, audio: list[tuple[str, str]], out:
     for i, (_, title) in enumerate(audio):
         cmd += [f"-metadata:s:a:{i}", f"title={title}", f"-metadata:s:a:{i}", f"handler_name={title}",
                 f"-disposition:a:{i}", "default" if i == 0 else "0"]
-    part = out.with_name("~" + out.stem + ".tmp")          # só vira .mp4 quando estiver completo
     cmd += ["-movflags", "+faststart", "-f", "mp4", str(part)]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=120, creationflags=NOWIN)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=120, creationflags=NOWIN)
+    finally:
+        for f in tmp_parts:
+            f.unlink(missing_ok=True)
     if r.returncode != 0:
         part.unlink(missing_ok=True)
         raise RuntimeError("FFmpeg: " + (r.stderr.strip().splitlines() or ["falhou"])[-1])

@@ -179,9 +179,15 @@ def driver(app: kapp.App) -> None:
         check("status mostra 'Salvo às'", wait(lambda: "Salvo às" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
         js_call(app, "window.pywebview.api.set_module_setting('clips', 'fps', '30')")
         check("trocar para 30 fps recomeça a gravação", wait(lambda: cl.video.alive and cl.video.buffered > 1, 8))
+        wait(lambda: len(cl.video.segs) >= 3, 6)
         ffpid = cl.video.proc.pid
+        n_before = len(cl.video.segs)
+        t_kill = time.time()
         cl.video.proc.kill()
-        check("gravação reabre sozinha se cair", wait(lambda: cl.video.proc and cl.video.proc.pid != ffpid and cl.video.alive, 8))
+        back = wait(lambda: cl.video.proc and cl.video.proc.pid != ffpid and cl.video.alive, 8)
+        check("gravação reabre sozinha se cair (em até 2 s)", back and time.time() - t_kill < 2, f"{time.time() - t_kill:.1f} s")
+        check("ao reabrir, guarda o que já estava gravado", len(cl.video.segs) >= n_before > 0,
+              f"{n_before} pedaços antes, {len(cl.video.segs)} depois")
         js_call(app, "window.pywebview.api.set_module('clips', false)")
         check("Clipes desliga: solta atalho, fecha FFmpeg e apaga os pedaços",
               not cl.running and cl._hid is None and not cl.video.alive and not kpaths.CLIPBUF.exists())

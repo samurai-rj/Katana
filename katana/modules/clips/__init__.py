@@ -163,11 +163,12 @@ class Clips(Module):
         except Exception:
             log.debug("mic", exc_info=True)
 
-    def _start_video(self) -> None:
+    def _start_video(self, keep_old: bool = False) -> None:
         with self._vlock:
             if self._stopping:                 # desligaram enquanto esperava a vez
                 return
-            self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=KEEP)
+            self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=KEEP,
+                             keep_old=keep_old)
 
     # ------------------------------------------------------------ ligar/desligar
     def start(self) -> None:
@@ -198,26 +199,34 @@ class Clips(Module):
         self.audio.stop()
 
     def _watchdog(self) -> None:
-        """Se a gravação ou o som caírem, abre de novo (até 5 vezes seguidas)."""
+        """Se a gravação cair, abre de novo na hora, SEM perder o que já estava gravado (o Windows derruba a
+        captura quando a tela troca de modo: tela cheia, Alt+Tab, resolução, UAC). Se continuar caindo, vai
+        esperando mais entre as tentativas (até 10 s), mas nunca desiste sozinho."""
+        fails = 0
+        next_try = 0.0
         while not self._stopping:
-            time.sleep(2)
+            time.sleep(0.25)
             if self._stopping:
                 break
-            if not self.video.alive and not self._stopping and not self._vlock.locked():
+            if not self.video.alive and not self._vlock.locked():
+                if time.monotonic() < next_try:
+                    continue
                 err = self.video.last_error
-                log.warning("gravação dos clipes caiu: %s", err)
-                if self.restarts >= 5:
-                    self.error = f"A gravação parou: {err}"
-                    self.notify_changed()
-                    return
+                fails += 1
                 self.restarts += 1
+                if fails <= 3 or fails % 10 == 0:
+                    log.warning("gravação dos clipes caiu (%d): %s", fails, err)
                 try:
-                    self._start_video()
+                    self._start_video(keep_old=True)
+                    if self.error.startswith("A gravação"):
+                        self.error = ""
                 except Exception as e:  # noqa: BLE001
-                    self.error = str(e)
+                    self.error = f"A gravação está tentando voltar: {e}"
+                next_try = time.monotonic() + min(10.0, 0.5 * 2 ** min(fails - 1, 5))
                 self.notify_changed()
-            elif self.video.buffered > 10:
-                self.restarts = 0
+            elif self.video.run_secs > 10 and fails:
+                log.info("gravação dos clipes voltou (%d tentativa(s))", fails)
+                fails = 0
             if not self.audio.alive and not self._stopping:
                 log.warning("captura de som dos clipes caiu; reabrindo")
                 try:
@@ -225,6 +234,7 @@ class Clips(Module):
                     self._setup_audio()
                 except Exception:
                     log.exception("não reabriu o som dos clipes")
+                time.sleep(1)
 
     # ------------------------------------------------------------ salvar
     def save(self) -> None:
