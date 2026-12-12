@@ -11,4 +11,7 @@ psutil==7.2.2
 # Replay de Audio
 SoundCard==0.4.6
 soundfile==0.14.0
+# Perfis de Audio
+pycaw==20260927
+comtypes==1.5.0
 # o RNNoise (pyrnnoise) e instalado a parte pelo instalar.bat, sem as dependencias pesadas dele

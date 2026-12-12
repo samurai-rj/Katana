@@ -75,6 +75,16 @@ def driver(app):
         if os.environ.get("KATANA_REPLAY_FAKE") == "1":   # bipes sintéticos, nunca o som de verdade
             app.registry.set_enabled("replay", True)
             time.sleep(3)
+        if os.environ.get("KATANA_AUDIODEV_FAKE") == "1":   # dispositivos de mentira
+            app.registry.set_enabled("audio_profiles", True)
+            ap = app.registry.modules["audio_profiles"]
+            ap.create("Fone para call")
+            ap.dev.call({"cmd": "apply", "out": "o2", "in": "i2", "comm": True, "vol_out": 80, "vol_in": 100})
+            ap.create("Caixa para filme")
+            ap.cfg["hotkeys"] = True
+            ap.apply(ap.profiles[0]["id"], quiet=True)
+            app.registry._emit()
+            time.sleep(1.5)
         grab(app, "katana-modulos")
         js("document.querySelector('.content, main')?.scrollBy(0, 2000); window.scrollBy(0, 2000)")
         grab(app, "katana-modulos-2")

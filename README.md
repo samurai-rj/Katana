@@ -16,7 +16,8 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 |---|---|
 | 🎙️ **Microfone Limpo**: tira o barulho de fundo e nivela a voz para o Discord e os jogos, com qualquer placa de vídeo | ✅ pronto |
 | ⏪ **Replay de Áudio**: um atalho salva os últimos 15 s a 2 min do som do PC (e da sua voz) em MP3 | ✅ pronto |
-| 🎮 Modo Jogo, Perfis de Áudio, Overlay de FPS, Faxina honesta | planejado |
+| 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
+| 🎮 Modo Jogo, Overlay de FPS, Faxina honesta | planejado |
 
 ## 🎙️ Microfone Limpo
 
@@ -53,6 +54,19 @@ Aconteceu algo engraçado na call ou no jogo? Aperte **Ctrl + Alt + F10** e os �
 
 O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**, o Windows só avisa quando aquela combinação é apertada.
 
+## 🎚️ Perfis de Áudio
+
+Chega de abrir as configurações de som do Windows toda vez que troca o fone pela caixa.
+
+1. Deixe o som do Windows do jeito que quer (saída, microfone e volumes).
+2. No Katana, dê um nome (ex.: *Fone para call*) e clique em **Salvar o áudio atual**.
+3. Depois é só trocar: botão **Usar**, menu do ícone perto do relógio (*Trocar perfil de áudio*) ou **Ctrl + Alt + 1, 2, 3…** (opcional).
+
+- Troca também o *dispositivo de comunicação*, que é o que o Discord usa no modo padrão (dá para desligar).
+- Se o fone estiver desconectado, o Katana avisa em vez de trocar pela metade. Se ele mudar de porta USB, o perfil acha pelo nome.
+- Mostra qual perfil está ativo, mesmo se você trocou o som pelo próprio Windows.
+- Até 9 perfis. Não precisa de administrador.
+
 ## Regras da casa
 
 - **Não desliga sua proteção.** Defender, Firewall, Windows Update e UAC ficam como estão.
@@ -69,7 +83,7 @@ O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**,
 dist\Katana\Katana.exe --selftest resultado.json
 ```
 
-O `--selftest` confere dentro do `.exe` se cada peça veio junto (interface, RNNoise, PortAudio, MP3, captura do PC, atalho e o processo do replay). `tests\exe_run.py` abre o `.exe` de verdade com os dois módulos ligados, sem tocar som.
+O `--selftest` confere dentro do `.exe` se cada peça veio junto (interface, RNNoise, PortAudio, MP3, captura do PC, atalho, o processo do replay e a leitura dos dispositivos de som). `tests\exe_run.py` abre o `.exe` de verdade com os dois módulos ligados, sem tocar som.
 
 ## Rodar a partir do código
 
@@ -92,7 +106,9 @@ katana/
   modules/          um pacote por ferramenta (subclasse de core.modules.Module)
     clean_mic/      Microfone Limpo: dsp.py (filtros) + rnnoise.py (ponte para a DLL do RNNoise)
     replay/         Replay de Áudio: worker.py (processo separado que guarda o som na memória)
+    audio_profiles/ Perfis de Áudio: devworker.py (processo separado que fala com o Windows via pycaw)
   core/hotkeys.py   atalhos globais via RegisterHotKey
+  core/webmem.py    janela escondida na bandeja devolve memória (~150 → ~80 MB)
 ui/                 interface (HTML/CSS/JS puro)
 tests/              teste de fumaça, bancada de áudio, teste do motor e prints
 tools/make_icon.py  gera o ícone
@@ -106,7 +122,10 @@ tools/make_icon.py  gera o ícone
   - `tests\dsp_bench.py`: bancada offline com a voz do Windows + ruídos; grava antes/depois em WAV.
   - `tests\audio_engine.py`: abre o microfone por 3 s sem tocar nada e confere o ritmo dos blocos.
   - `tests\replay_test.py`: Replay com bipes sintéticos (salva e confere MP3/WAV), captura real só medindo níveis, e atalhos.
+  - `tests\profiles_real_noop.py`: troca o áudio do Windows de verdade para o mesmo estado atual (confere a troca sem mudar nada).
+  - `tests\memory_idle.py`: mede a memória da janela aberta e escondida.
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
+- `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
 
 ## Licença
 

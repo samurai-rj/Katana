@@ -11,6 +11,7 @@ const ICONS = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.4"/></svg>',
   mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
   replay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v4h4"/><path d="M10.5 9.2v5.6l4.5-2.8z" fill="currentColor" stroke="none"/></svg>',
+  profiles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.5h10.4a1.8 1.8 0 0 0 1.6-2.5l-5.3-9.3V3.5"/><path d="M7.5 14.5h9"/></svg>',
 };
 
@@ -26,6 +27,8 @@ $$("#nav button").forEach((b) =>
 
 // ------------------------------------------------------------ aviso
 let toastTimer = null;
+// erros do Python chegam como "Error: ValueError: texto" — mostra só o texto
+const errText = (e) => String(e).replace(/^(Error:\s*)?(\w+(Error|Exception):\s*)?/, "");
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
@@ -64,7 +67,7 @@ function makeCard(m) {
       const now = st.modules.find((x) => x.id === m.id);
       if (sw.checked && now && now.level === "error") toast(`${m.name}: ${now.status}`);
     } catch (e) {
-      toast("Erro: " + e);
+      toast(errText(e));
     } finally {
       sw.disabled = !cards.get(m.id).ready;
     }
@@ -76,14 +79,15 @@ function makeCard(m) {
 const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""}`;
 
 function makeField(mid, f) {
-  const el = document.createElement("label");
+  // <label> repassa cliques para o 1º botão dentro dele: listas e botões usam <div>
+  const el = document.createElement(f.type === "profiles" || f.type === "button" ? "div" : "label");
   el.className = "field " + f.type;
   el.dataset.key = f.key;
   const send = async (v) => {
     try {
       render(await api().set_module_setting(mid, f.key, v));
     } catch (e) {
-      toast("Erro: " + e);
+      toast(errText(e));
     }
   };
   if (f.type === "bool") {
@@ -98,6 +102,46 @@ function makeField(mid, f) {
   } else if (f.type === "select") {
     el.innerHTML = '<span class="lab"></span><select></select>';
     $("select", el).addEventListener("change", (e) => send(e.target.value));
+  } else if (f.type === "profiles") {
+    el.className = "field profiles";
+    el.innerHTML = `<div class="plist"></div>
+      <form class="pnew"><input type="text" maxlength="40" placeholder="Nome do perfil (ex.: Fone para call)">
+      <button class="btn small" type="submit">Salvar o áudio atual</button></form>`;
+    $(".pnew", el).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = $(".pnew input", el);
+      try {
+        render(await api().set_module_setting(mid, "create", inp.value));
+        inp.value = "";
+      } catch (err) {
+        toast(errText(err));
+      }
+    });
+    $(".plist", el).addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-act]");
+      if (!b) return;
+      e.preventDefault();
+      const id = b.closest(".prow").dataset.id;
+      const act = b.dataset.act;
+      if (act === "delete" && !confirm("Excluir este perfil?")) return;
+      let arg = id;
+      if (act === "rename") {
+        const name = prompt("Novo nome do perfil:", $(".pname", b.closest(".prow")).textContent);
+        if (!name) return;
+        arg = { id, name };
+      } else if (act === "up" || act === "down") {
+        arg = { id, delta: act === "up" ? -1 : 1 };
+      }
+      b.disabled = true;
+      try {
+        render(await api().set_module_setting(mid, act === "up" || act === "down" ? "move" : act, arg));
+      } catch (err) {
+        toast(errText(err));
+      } finally {
+        b.disabled = false;
+      }
+    });
+    return el;
   } else if (f.type === "button") {
     el.innerHTML = '<button class="btn small"><span class="lab"></span></button>';
     $("button", el).addEventListener("click", (e) => {
@@ -109,7 +153,42 @@ function makeField(mid, f) {
   return el;
 }
 
+function updateProfiles(el, f) {
+  const list = $(".plist", el);
+  const sig = JSON.stringify(f.value);
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.innerHTML = "";
+  if (!f.value.length) {
+    list.innerHTML = '<div class="pempty">Nenhum perfil ainda. Deixe o som do Windows do jeito que quer e salve aqui embaixo.</div>';
+  }
+  f.value.forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "prow" + (p.active ? " active" : "");
+    row.dataset.id = p.id;
+    row.innerHTML = `
+      <div class="pinfo"><div class="ptop"><b class="pname"></b><span class="pkey"></span><span class="ptag">ATIVO</span></div>
+        <div class="psum"></div></div>
+      <div class="pbtns">
+        <button class="btn small apply" data-act="apply">Usar</button>
+        <button class="btn icon" data-act="up" title="Subir">↑</button>
+        <button class="btn icon" data-act="down" title="Descer">↓</button>
+        <button class="btn icon" data-act="update" title="Trocar pelo áudio atual">⟳</button>
+        <button class="btn icon" data-act="rename" title="Renomear">✎</button>
+        <button class="btn icon danger" data-act="delete" title="Excluir">✕</button>
+      </div>`;
+    $(".pname", row).textContent = p.name;
+    $(".pkey", row).textContent = p.hotkey || "";
+    $(".psum", row).textContent = p.summary;
+    $("[data-act=up]", row).disabled = i === 0;
+    $("[data-act=down]", row).disabled = i === f.value.length - 1;
+    list.appendChild(row);
+  });
+  $(".pnew", el).hidden = f.value.length >= f.max;
+}
+
 function updateField(el, f) {
+  if (f.type === "profiles") return updateProfiles(el, f);
   const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
   if (f.type === "bool") $("input", el).checked = !!f.value;
   else if (f.type === "range" && !busy) {

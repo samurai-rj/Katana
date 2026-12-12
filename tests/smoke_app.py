@@ -22,7 +22,8 @@ os.environ["KATANA_DEV"] = "1"
 os.environ["KATANA_NULL_OUT"] = "1"
 os.environ["KATANA_INSTANCE"] = "-test"    # não conflita com um Katana de verdade aberto
 os.environ["KATANA_REPLAY_FAKE"] = "1"     # Replay grava bipes sintéticos, nunca o som de verdade
-os.environ["KATANA_REPLAYS"] = str(TMP / "replays")   # Microfone Limpo processa o mic mas não toca no VB-Cable nem no fone
+os.environ["KATANA_REPLAYS"] = str(TMP / "replays")
+os.environ["KATANA_AUDIODEV_FAKE"] = "1"   # Perfis de Áudio com dispositivos de mentira (não mexe no seu som)   # Microfone Limpo processa o mic mas não toca no VB-Cable nem no fone
 sys.path.insert(0, str(ROOT))
 
 import win32con  # noqa: E402
@@ -37,7 +38,7 @@ results: list[tuple[str, bool, str]] = []
 
 def check(name: str, ok: bool, detail: str = "") -> None:
     results.append((name, bool(ok), detail))
-    print(("  ok  " if ok else "FALHOU"), name, ("— " + detail) if detail else "", flush=True)
+    print(("  ok  " if ok else "FALHOU"), name, ("— " + str(detail)) if detail else "", flush=True)
 
 
 def wait(cond, timeout=8.0, step=0.1):
@@ -74,8 +75,8 @@ def hwnd_katana():
 def driver(app: kapp.App) -> None:
     try:
         check("janela carregou", wait(lambda: app.loaded, 15))
-        check("interface renderizou 3 módulos (2 em breve + teste)",
-              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 3))
+        check("interface renderizou 4 módulos (3 + teste)",
+              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 4))
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v0.1"), ver)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
@@ -147,6 +148,48 @@ def driver(app: kapp.App) -> None:
         check("captura reabre sozinha se cair", wait(lambda: rp.proc and rp.proc.pid != pid and rp.proc.poll() is None, 8))
         js_call(app, "window.pywebview.api.set_module('replay', false)")
         check("Replay desliga e solta o atalho", not rp.running and rp._hid is None and rp.proc is None)
+
+        # ---------------- Perfis de Áudio (dispositivos de mentira)
+        ap = app.registry.modules["audio_profiles"]
+        pcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent.includes('Perfis'))"
+        js_call(app, "window.pywebview.api.set_module('audio_profiles', true)")
+        check("Perfis de Áudio liga", ap.running, ap.error or "")
+        check("lista vazia com explicação", wait(lambda: js(app, f"!!{pcard}.querySelector('.pempty')"), 3))
+        # cria "Fone" (estado atual do fake) pela caixa de texto, como a pessoa faria
+        js(app, f"{pcard}.querySelector('.pnew input').value = 'Fone para call'; "
+                f"{pcard}.querySelector('.pnew button').click()")
+        check("cria perfil pelo formulário", wait(lambda: len(ap.profiles) == 1, 4), [p["name"] for p in ap.profiles])
+        ap.dev.call({"cmd": "apply", "out": "o2", "in": "i2", "comm": True, "vol_out": 80, "vol_in": 100})  # muda "no Windows"
+        js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'create', 'Caixa de som')")
+        check("segundo perfil guarda outra saída e volumes",
+              len(ap.profiles) == 2 and ap.profiles[1]["out"]["name"] == "Caixa de som (Teste)" and ap.profiles[1]["vol_out"] == 80,
+              ap.profiles[1] if len(ap.profiles) > 1 else "")
+        r = js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'create', 'caixa de SOM')")
+        check("recusa nome repetido", isinstance(r, str) and "Já existe" in r, r)
+        fone = ap.profiles[0]["id"]
+        js(app, f"[...{pcard}.querySelectorAll('.prow')][0].querySelector('[data-act=apply]').click()")
+        check("botão 'Usar' troca saída, mic e volume",
+              wait(lambda: ap.state.get("default_out") == "o1" and ap.state.get("vol_out") == 50, 4), ap.state.get("default_out"))
+        check("perfil ativo marcado na lista",
+              wait(lambda: js(app, f"{pcard}.querySelector('.prow.active .pname')?.textContent") == "Fone para call", 4))
+        items = ap.tray_items()
+        check("menu da bandeja lista os perfis com o ativo marcado",
+              [i[0] for i in items] == ["Fone para call", "Caixa de som"] and items[0][2] and not items[1][2])
+        js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'hotkeys', true)")
+        check("atalhos Ctrl+Alt+1.. registrados", len(ap._hids) + len(ap._hk_skipped) == 2, ap._hk_skipped)
+        if len(ap._hids) == 2:
+            hotkeys.simulate(ap._hids[1])
+            check("Ctrl+Alt+2 aplica o segundo perfil", wait(lambda: ap.state.get("default_out") == "o2", 4))
+        js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'move', {id: '%s', delta: 1})" % fone)
+        js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'rename', {id: '%s', name: 'Fone'})" % fone)
+        check("mover e renomear", [p["name"] for p in ap.profiles] == ["Caixa de som", "Fone"], [p["name"] for p in ap.profiles])
+        ap.profiles[0]["out"] = {"id": "zz", "name": "Headset sumido"}
+        r = js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'apply', '%s')" % ap.profiles[0]["id"])
+        check("aparelho desconectado: erro claro", isinstance(r, str) and "Headset sumido" in r and "não está conectado" in r, r)
+        js_call(app, "window.pywebview.api.set_module_setting('audio_profiles', 'delete', '%s')" % ap.profiles[0]["id"])
+        check("excluir perfil", [p["name"] for p in ap.profiles] == ["Fone"])
+        js_call(app, "window.pywebview.api.set_module('audio_profiles', false)")
+        check("Perfis desliga e solta atalhos e o processo auxiliar", not ap.running and not ap._hids and ap.dev.proc is None)
 
         # liga o módulo de teste pela interface
         js_call(app, "window.pywebview.api.set_module('demo', true)")

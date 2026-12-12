@@ -115,6 +115,16 @@ def run(out: str) -> int:
                 p.kill()
     _check(r, "worker do replay", worker_ok)
 
+    def profiles_ok():
+        from .modules.audio_profiles import DevClient   # só LÊ o áudio do Windows; não troca nada
+        c = DevClient()
+        try:
+            st = c.call({"cmd": "state"})
+            return {"saidas": len(st["outputs"]), "entradas": len(st["inputs"]), "padrao_ok": bool(st["default_out"])}
+        finally:
+            c.close()
+    _check(r, "perfis de áudio (pycaw/COM)", profiles_ok)
+
     summary = {"version": __version__, "frozen": paths.FROZEN, "exe": sys.executable,
                "ok": all(v["ok"] for v in r.values()), "checks": r}
     Path(out).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -140,6 +140,37 @@ input[type=range]::-webkit-slider-thumb {
 .field.button .btn { width: 100%; padding: 9px 12px; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .field.button .btn:active { transform: translateY(1px); }
 .meter.off { opacity: .45; }
+
+/* perfis de áudio */
+.field.profiles { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.plist { display: flex; flex-direction: column; gap: 8px; }
+.pempty { font-size: 12.5px; color: var(--dim2); padding: 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.prow { display: flex; align-items: center; gap: 14px; padding: 11px 12px 11px 14px; border-radius: 10px;
+  background: #121417; border: 1px solid var(--line); }
+.prow.active { border-color: #2d4a39; background: #111a15; }
+.pinfo { flex: 1; min-width: 0; }
+.ptop { display: flex; align-items: center; gap: 8px; }
+.pname { color: var(--text); font-size: 14px; font-weight: 600; }
+.pkey { font: 600 10.5px var(--mono); color: var(--dim2); }
+.ptag { display: none; font: 600 9.5px var(--mono); letter-spacing: .12em; color: var(--green); border: 1px solid #2d4a39;
+  padding: 2px 7px; border-radius: 99px; }
+.prow.active .ptag { display: inline-block; }
+.psum { white-space: pre-line; font-size: 12px; color: var(--dim); margin-top: 4px; line-height: 1.45;
+  overflow: hidden; text-overflow: ellipsis; }
+.pbtns { display: flex; gap: 6px; flex: none; }
+.btn { color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.btn:disabled { opacity: .35; cursor: default; }
+.btn.icon { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; color: var(--dim); }
+.btn.icon:hover:not(:disabled) { color: var(--text); }
+.btn.danger:hover:not(:disabled) { color: var(--red); border-color: #5a2a28; }
+.btn.apply { padding: 6px 14px; }
+.prow.active .btn.apply { border-color: #2d4a39; color: var(--green); }
+.pnew { display: flex; gap: 8px; }
+.pnew[hidden] { display: none; }
+.pnew input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2);
+  color: var(--text); font: inherit; font-size: 13px; }
+.pnew input:focus { outline: none; border-color: var(--red); }
+.pnew .btn { padding: 8px 14px; white-space: nowrap; }
 .meter.mem .bar i { background: linear-gradient(90deg, #8a2a26, var(--red)); }
 
 .hint { font-size: 12.5px; color: #c9cdd3; padding: 9px 12px; border-radius: 9px; background: #1b1714; border: 1px solid #3a2a1f; }

@@ -11,7 +11,7 @@ import time
 import webview
 
 from . import APP_NAME, __version__
-from .core import logs, notify, paths, single, startup
+from .core import logs, notify, paths, single, startup, webmem
 from .core.config import Config
 from .core.modules import Registry
 from .core.tray import Tray
@@ -110,8 +110,9 @@ class App:
         self.push()
 
     def push(self) -> None:
-        """Manda o estado novo para a janela (agrupa várias mudanças seguidas)."""
-        if not self.loaded or self.quitting:
+        """Manda o estado novo para a janela (agrupa várias mudanças seguidas).
+        Escondida, a página fica pausada: não manda nada; show() manda o estado inteiro."""
+        if not self.loaded or self.quitting or not self.visible:
             return
         with self._push_lock:
             if self._push_pending:
@@ -131,6 +132,8 @@ class App:
     # ------------------------------------------------------------ janela
     def _on_loaded(self) -> None:
         self.loaded = True
+        if not self.visible:        # abriu direto na bandeja (início com o Windows)
+            threading.Timer(1.0, lambda: (not self.visible) and webmem.set_idle(self.window, True)).start()
 
     def _on_closing(self):
         if self.quitting:
@@ -140,6 +143,7 @@ class App:
 
     def show(self) -> None:
         try:
+            webmem.set_idle(self.window, False)
             self.window.show()
             self.window.restore()
             self.visible = True
@@ -150,6 +154,7 @@ class App:
     def hide(self) -> None:
         self.visible = False
         self.window.hide()
+        webmem.set_idle(self.window, True)
         if not self._hint_shown:
             self._hint_shown = True
             self.tray.notify("O Katana continua rodando aqui. Para fechar de vez: botão direito → Sair.")

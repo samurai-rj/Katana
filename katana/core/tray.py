@@ -28,6 +28,19 @@ class Tray:
                 continue
             yield pystray.MenuItem(m.name, self._toggle(m.id),
                                    checked=lambda _, mid=m.id: self.app.registry.modules[mid].running)
+        # submenus de módulos ligados (ex.: Perfis de Áudio → Fone / Caixa)
+        for m in self.app.registry.modules.values():
+            if not (m.running and hasattr(m, "tray_items")):
+                continue
+            try:
+                items = m.tray_items()
+            except Exception:
+                log.debug("tray_items falhou", exc_info=True)
+                continue
+            if items:
+                sub = [pystray.MenuItem(label, (lambda cb: lambda: cb())(cb), checked=lambda _, c=chk: c, radio=True)
+                       for label, cb, chk in items]
+                yield pystray.MenuItem(getattr(m, "tray_label", m.name), pystray.Menu(*sub))
         yield pystray.Menu.SEPARATOR
         yield pystray.MenuItem("Iniciar com o Windows", lambda: self.app.set_startup(not startup.is_enabled()),
                                checked=lambda _: startup.is_enabled())
