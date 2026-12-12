@@ -6,9 +6,12 @@ loopback usa COM do seu jeito; se der problema, só este processo cai e o Katana
 Protocolo (uma linha por comando, pelo stdin):
     mic <nome>|-              escolhe o microfone ('-' = sem microfone)
     dump <segs> <mic 0|1> <ganho_mic> <caminho>   ->  ok <segs_reais> | err <motivo>
-    tracks <t0> <t1> <ganho_mic> <wav_pc>|<wav_mic ou ->   (Clipes: faixas separadas, por horário)
+    games 1|0                 Clipes: liga/desliga a separação do som do jogo (captura por programa)
+    tracks <t0> <t1> <ganho_mic> <pasta> <mic 0|1>   (Clipes: faixas separadas, por horário)
+        -> ok <dur> <dB_jogo> <dB_outros> <dB_mic> <tem_jogo 0|1>; grava na pasta mix.wav, game.wav, other.wav, mic.wav
     quit
 O worker também manda sozinho, ~10x/s:  lv <segs_na_memória> <db_pc> <db_mic>
+e, quando o jogo muda:  game <nome.exe> | game -
 Sai sozinho quando o stdin fecha (o Katana fechou).
 
 KATANA_REPLAY_FAKE=1: não captura nada, gera bipes sintéticos (para testes sem áudio de verdade).
@@ -42,7 +45,8 @@ class Ring:
         self.db = -120.0
         self.lock = threading.Lock()
 
-    def put(self, x: np.ndarray) -> None:
+    def put(self, x: np.ndarray, t_end: float | None = None) -> None:
+        """t_end: instante (time.monotonic) da última amostra, quando o Windows informa; senão 'agora'."""
         if len(x):
             self.db = 20 * np.log10(float(np.sqrt(np.mean(x * x))) + 1e-9)
         x = np.clip(x * 32767, -32768, 32767).astype(np.int16)
@@ -59,7 +63,7 @@ class Ring:
                 self.buf[: n - k] = x[k:]
             self.w = end % len(self.buf)
             self.filled = min(len(self.buf), self.filled + n)
-            self.last = time.monotonic()
+            self.last = time.monotonic() if t_end is None else t_end
 
     def fill_gap(self) -> None:
         """Sem nada tocando, o Windows não manda dados: completa o buraco com silêncio."""
@@ -94,6 +98,12 @@ class Ring:
 
 pc = Ring(2)
 mic = Ring(1)
+game = Ring(2)                  # só o som do jogo (captura por programa)
+other = Ring(2)                 # tudo MENOS o jogo (Discord, música...) — enquanto houver jogo
+games_on = {"v": False}
+game_state = {"name": "", "pid": 0}
+other_spans: list[list] = []    # [início, fim|None] em time.monotonic: quando o anel "other" valia
+game_spans: list[list] = []
 mic_name = {"v": None}          # None = sem mic; "" = padrão
 mic_gen = {"v": 0}              # muda quando o mic é trocado: a thread do mic reabre
 
@@ -123,6 +133,31 @@ def _fake_clicks(ring: Ring, ch: int, phase: float, freq: float) -> None:
         ring.last = t_mono                                     # a última amostra é exatamente deste instante
 
 
+_K = 0.7071
+
+
+def to_stereo(x: np.ndarray) -> np.ndarray:
+    """Som surround (5.1/7.1) para estéreo, como um fone estéreo tocaria. Ordem padrão do Windows:
+    FL FR FC LFE BL BR SL SR (5.1: FL FR FC LFE SL SR). Só pegar os 2 primeiros perde o centro
+    (vozes, muita coisa do jogo) e os lados/fundo."""
+    n = x.shape[1]
+    if n == 1:
+        return np.repeat(x, 2, axis=1)
+    if n < 6:
+        return x[:, :2]
+    l, r, c, lfe = x[:, 0], x[:, 1], x[:, 2], x[:, 3]
+    left = l + _K * c + 0.5 * lfe
+    right = r + _K * c + 0.5 * lfe
+    for i in range(4, min(n, 8), 2):          # pares traseiro/lateral: esquerda, direita
+        left = left + _K * x[:, i]
+        right = right + _K * x[:, i + 1]
+    out = np.column_stack([left, right]).astype(np.float32)
+    peak = float(np.max(np.abs(out))) if len(out) else 0.0
+    if peak > 1.0:                             # somar canais pode passar do máximo: abaixa só esse trecho
+        out /= peak
+    return out
+
+
 def capture_pc() -> None:
     if FAKE_SYNC:
         _fake_clicks(pc, 2, 0.0, 1000)
@@ -139,7 +174,8 @@ def capture_pc() -> None:
         try:
             spk = sc.default_speaker()
             lb = sc.get_microphone(spk.id, include_loopback=True)
-            with lb.recorder(samplerate=SR, channels=2, blocksize=960) as rec:
+            nch = max(2, int(getattr(lb, "channels", 2) or 2))   # fone 7.1 (ex.: Xear) = 8 canais
+            with lb.recorder(samplerate=SR, channels=nch, blocksize=960) as rec:
                 checked = time.monotonic()
                 while True:
                     t0 = time.monotonic()
@@ -148,7 +184,7 @@ def capture_pc() -> None:
                     if took > CHUNK / SR + 0.25:      # ficou parado no silêncio: põe o silêncio antes
                         pc.put(np.zeros((int((took - CHUNK / SR) * SR), 2), np.float32))
                     if len(x):
-                        pc.put(x[:, :2] if x.shape[1] >= 2 else np.repeat(x, 2, axis=1))
+                        pc.put(to_stereo(x))
                     if time.monotonic() - checked > 3:   # trocou o fone/caixa padrão? reabre
                         checked = time.monotonic()
                         if sc.default_speaker().id != spk.id:
@@ -156,6 +192,109 @@ def capture_pc() -> None:
         except Exception as e:  # noqa: BLE001
             print(f"log captura do PC: {e}", flush=True)
             time.sleep(2)
+
+
+def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
+    import comtypes
+    comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    try:
+        while not stop.is_set():
+            x, t_end = cap.read(100)
+            if x is not None:
+                ring.put(x, t_end)
+            elif time.monotonic() - ring.last > 0.3:
+                ring.fill_gap()
+    except Exception as e:  # noqa: BLE001
+        print(f"log captura por programa: {e}", flush=True)
+    finally:
+        cap.close()
+        stop.set()
+
+
+def _fake_game(stop: threading.Event) -> None:
+    game_state.update(name="JogoDeTeste.exe", pid=-1)
+    print("game JogoDeTeste.exe", flush=True)
+    game_spans.append([time.monotonic(), None])
+    off = time.time() - time.monotonic()
+    t_mono = time.monotonic()
+    while not stop.is_set():                  # clique em cada segundo cheio + 0,25 s, 1500 Hz
+        time.sleep(0.02)
+        now = time.monotonic()
+        n = int((now - t_mono) * SR)
+        if n <= 0:
+            continue
+        ts = off + t_mono + np.arange(1, n + 1) / SR
+        x = np.where((ts - 0.25) % 1.0 < 0.03, 0.02 * np.sin(2 * np.pi * 1500 * ts), 0.0).astype(np.float32)
+        t_mono += n / SR
+        game.put(np.repeat(x[:, None], 2, axis=1), t_mono)
+    game_spans[-1][1] = time.monotonic()
+
+
+def watch_games() -> None:
+    """Acha o jogo (janela em tela cheia) e grava o som dele à parte, e o resto também à parte.
+    Continua com o mesmo jogo mesmo se a pessoa der Alt+Tab; só troca se OUTRO jogo ficar em tela cheia."""
+    from ...core import procloop as pl
+    stop: threading.Event | None = None
+    while True:
+        time.sleep(1.0)
+        try:
+            if FAKE_SYNC:
+                if games_on["v"] and stop is None:
+                    stop = threading.Event()
+                    threading.Thread(target=_fake_game, args=(stop,), daemon=True).start()
+                elif not games_on["v"] and stop is not None:
+                    stop.set()
+                    stop = None
+                    game_state.update(name="", pid=0)
+                continue
+            if FAKE:
+                continue
+            cur = game_state["pid"]
+            fg = pl.foreground_game() if games_on["v"] else None
+            ended = stop is not None and (stop.is_set() or not pl.alive(cur) or not games_on["v"])
+            switch = fg is not None and fg[0] != cur
+            if stop is not None and (ended or switch):
+                stop.set()
+                stop = None
+                now = time.monotonic()
+                for sp in (game_spans, other_spans):
+                    if sp and sp[-1][1] is None:
+                        sp[-1][1] = now
+                game_state.update(name="", pid=0)
+                print("game -", flush=True)
+            if stop is None and fg is not None:
+                pid, name = fg
+                try:
+                    g = pl.ProcessCapture(pid, pl.INCLUDE)
+                    o = pl.ProcessCapture(pid, pl.EXCLUDE)
+                except Exception as e:  # noqa: BLE001
+                    print(f"log não deu para separar o som de {name}: {e}", flush=True)
+                    continue
+                stop = threading.Event()
+                for r in (game, other):              # começa limpo: nada de som "velho" no horário errado
+                    with r.lock:
+                        r.filled, r.w = 0, 0
+                    r.last = time.monotonic()
+                now = time.monotonic()
+                game_spans.append([now, None])
+                other_spans.append([now, None])
+                del game_spans[:-20], other_spans[:-20]
+                threading.Thread(target=_proc_reader, args=(g, game, stop), daemon=True).start()
+                threading.Thread(target=_proc_reader, args=(o, other, stop), daemon=True).start()
+                game_state.update(name=name, pid=pid)
+                print(f"game {name}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"log vigia de jogos: {e}", flush=True)
+
+
+def _mask(spans: list[list], t0: float, n: int) -> np.ndarray:
+    """Quais amostras (a partir de t0, relógio monotonic) caem dentro dos intervalos."""
+    ts = t0 + np.arange(n) / SR
+    m = np.zeros(n, bool)
+    now = time.monotonic()
+    for a, b in list(spans):
+        m |= (ts >= a) & (ts < (now + 1 if b is None else b))
+    return m
 
 
 def _find_mic(sc, name: str):
@@ -210,9 +349,9 @@ def dump(secs: float, with_mic: bool, mic_gain: float, path: str) -> float:
     import soundfile as sf
     pc.fill_gap()
     n = int(secs * SR)
-    a = pc.last_n(n)
+    a, _ = auto_gain(pc.last_n(n))          # o Replay de Áudio também: som do PC baixo demais sobe
     if with_mic and mic_name["v"] is not None and mic.filled:
-        m = mic.last_n(len(a))
+        m, _ = auto_gain(mic.last_n(len(a)))
         if len(m) < len(a):
             m = np.vstack([np.zeros((len(a) - len(m), 1), np.float32), m])
         a = a + m * mic_gain
@@ -229,17 +368,57 @@ def dump(secs: float, with_mic: bool, mic_gain: float, path: str) -> float:
     return len(a) / SR
 
 
-def tracks(t0: float, t1: float, mic_gain: float, pc_path: str, mic_path: str) -> float:
-    """Para os Clipes: som do PC e mic em arquivos SEPARADOS, do instante t0 ao t1 (relógio time.time())."""
+AUTO_TARGET = 10 ** (-3 / 20)      # volume automático: o pico do trecho vai para -3 dB...
+AUTO_MAX = 10 ** (40 / 20)         # ...subindo no máximo +40 dB (alguns fones, ex. com Xear, entregam o som
+AUTO_FLOOR = 10 ** (-75 / 20)      #    do PC ~40 dB abaixo do que a pessoa ouve); abaixo de -75 dB é silêncio
+
+
+def auto_gain(x: np.ndarray) -> tuple[np.ndarray, float]:
+    """Ganho ÚNICO para o trecho todo (não 'bombeia'): leva o pico a -3 dB. Silêncio fica silêncio."""
+    peak = float(np.max(np.abs(x))) if len(x) else 0.0
+    if peak < AUTO_FLOOR:
+        return x, 1.0
+    g = min(AUTO_TARGET / peak, AUTO_MAX)
+    return x * g, g
+
+
+def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, auto: bool = True) -> str:
+    """Para os Clipes: faixas SEPARADAS do instante t0 ao t1 (relógio time.time()), na pasta:
+    game.wav (só o jogo), other.wav (todo o resto do PC), mic.wav e mix.wav (tudo junto, a que os players tocam).
+    Sem jogo detectado no trecho, other.wav = som do PC inteiro e game.wav fica de fora."""
     import soundfile as sf
     pc.fill_gap()
     off = time.time() - time.monotonic()
-    a = pc.span(t0 - off, t1 - off)
-    sf.write(pc_path, a, SR, format="WAV", subtype="PCM_16")
-    if mic_path != "-":
-        m = mic.span(t0 - off, t1 - off) * mic_gain if mic_name["v"] is not None else np.zeros((len(a), 1), np.float32)
-        sf.write(mic_path, np.clip(m, -1, 1), SR, format="WAV", subtype="PCM_16")
-    return len(a) / SR
+    m0, m1 = t0 - off, t1 - off
+    a = pc.span(m0, m1)
+    n = len(a)
+    gmask = _mask(game_spans, m0, n)
+    has_game = bool(gmask.any())
+    g = game.span(m0, m1) if has_game else np.zeros((n, 2), np.float32)
+    if has_game:
+        g[~gmask] = 0
+        omask = _mask(other_spans, m0, n)
+        if omask.any():                           # onde o "resto" separado existe, usa ele; fora, o som do PC todo
+            a[omask] = other.span(m0, m1)[omask]
+    m = (mic.span(m0, m1) if (with_mic and mic_name["v"] is not None) else np.zeros((n, 1), np.float32)) * mic_gain
+    gg = ga = gm = 1.0
+    if auto:
+        g, gg = auto_gain(g)
+        a, ga = auto_gain(a)
+        m, gm = auto_gain(m)
+    mix = a + g + m
+    peak = float(np.max(np.abs(mix))) if n else 0.0
+    if peak > 0.98:
+        mix *= 0.98 / peak
+    w = lambda name, x: sf.write(os.path.join(folder, name), np.clip(x, -1, 1), SR, format="WAV", subtype="PCM_16")
+    w("mix.wav", mix)
+    w("other.wav", a)
+    if has_game:
+        w("game.wav", g)
+    if with_mic:
+        w("mic.wav", m)
+    db = lambda v: 20 * np.log10(v)
+    return f"{n / SR:.3f} {db(gg):+.1f} {db(ga):+.1f} {db(gm):+.1f} {int(has_game)}"
 
 
 def levels() -> None:
@@ -251,7 +430,7 @@ def levels() -> None:
 
 
 def main() -> None:
-    for fn in (capture_pc, capture_mic, levels):
+    for fn in (capture_pc, capture_mic, levels, watch_games):
         threading.Thread(target=fn, daemon=True).start()
     for line in sys.stdin:
         parts = line.strip().split(" ", 4)
@@ -265,12 +444,16 @@ def main() -> None:
             elif parts[0] == "dump":
                 got = dump(float(parts[1]), parts[2] == "1", float(parts[3]), parts[4])
                 print(f"ok {got:.2f}", flush=True)
+            elif parts[0] == "games":
+                games_on["v"] = parts[1] == "1"
+                print("ok", flush=True)
             elif parts[0] == "tracks":
-                # tracks <t0> <t1> <ganho_mic> <caminho_pc>|<caminho_mic ou ->
+                # tracks <t0> <t1> <ganho_mic> <pasta> <mic 0|1>   ("=1.0" = sem volume automático)
                 _, t0, t1, gain, rest = line.strip().split(" ", 4)
-                pc_path, mic_path = rest.split("|", 1)
-                got = tracks(float(t0), float(t1), float(gain), pc_path, mic_path)
-                print(f"ok {got:.3f}", flush=True)
+                folder, wm = rest.rsplit(" ", 1)
+                auto = not gain.startswith("=")
+                got = tracks(float(t0), float(t1), float(gain.lstrip("=")), folder, wm == "1", auto)
+                print(f"ok {got}", flush=True)
             elif parts[0] == "quit":
                 break
         except Exception as e:  # noqa: BLE001

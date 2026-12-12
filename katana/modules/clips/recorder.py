@@ -201,21 +201,22 @@ class VideoRing:
             return [s for s in self.segs if s.t1 > t_end - secs and s.t0 < t_end]
 
 
-def build_clip(segs: list[Seg], t_end: float, pc_wav: str, mic_wav: str | None, out: Path) -> float:
-    """Junta os pedaços (sem recodificar o vídeo) com as faixas de som. Devolve a duração."""
+def build_clip(segs: list[Seg], t_end: float, audio: list[tuple[str, str]], out: Path) -> float:
+    """Junta os pedaços (sem recodificar o vídeo) com as faixas de som [(wav, nome), ...]. A primeira é a
+    que os players tocam (padrão); as outras ficam separadas para o editor. Devolve a duração."""
     v0 = segs[0].t0
     dur = min(t_end, segs[-1].t1) - v0
     cmd = [str(paths.FFMPEG), "-hide_banner", "-loglevel", "error", "-y",
-           "-i", "concat:" + "|".join(str(s.path) for s in segs), "-i", pc_wav]
-    if mic_wav:
-        cmd += ["-i", mic_wav]
-    cmd += ["-map", "0:v:0", "-map", "1:a:0"] + (["-map", "2:a:0"] if mic_wav else [])
-    cmd += ["-t", f"{dur:.3f}", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-metadata:s:a:0", "title=Som do PC", "-metadata:s:a:0", "handler_name=Som do PC",
-            "-disposition:a:0", "default"]
-    if mic_wav:
-        cmd += ["-metadata:s:a:1", "title=Microfone", "-metadata:s:a:1", "handler_name=Microfone",
-                "-disposition:a:1", "0"]
+           "-i", "concat:" + "|".join(str(s.path) for s in segs)]
+    for wav, _ in audio:
+        cmd += ["-i", wav]
+    cmd += ["-map", "0:v:0"]
+    for i in range(len(audio)):
+        cmd += ["-map", f"{i + 1}:a:0"]
+    cmd += ["-t", f"{dur:.3f}", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+    for i, (_, title) in enumerate(audio):
+        cmd += [f"-metadata:s:a:{i}", f"title={title}", f"-metadata:s:a:{i}", f"handler_name={title}",
+                f"-disposition:a:{i}", "default" if i == 0 else "0"]
     part = out.with_name("~" + out.stem + ".tmp")          # só vira .mp4 quando estiver completo
     cmd += ["-movflags", "+faststart", "-f", "mp4", str(part)]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",

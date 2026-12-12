@@ -172,8 +172,8 @@ def driver(app: kapp.App) -> None:
                                             str(mp4s[0])], capture_output=True, text=True).stdout or "{}")
             kinds = [(s["codec_type"], s.get("tags", {}).get("handler_name", "") if s["codec_type"] == "audio" else "")
                      for s in pr.get("streams", [])]
-            check("clipe tem vídeo + faixas 'Som do PC' e 'Microfone'",
-                  kinds == [("video", ""), ("audio", "Som do PC"), ("audio", "Microfone")], kinds)
+            check("clipe tem vídeo + faixas 'Tudo junto', 'Som do PC' e 'Microfone' (sem jogo em tela cheia)",
+                  kinds == [("video", ""), ("audio", "Tudo junto"), ("audio", "Som do PC"), ("audio", "Microfone")], kinds)
             dur = float(pr.get("format", {}).get("duration", 0))
             check("clipe tem a duração pedida (até 1 s a mais)", 4 <= dur <= 16.2, f"{dur:.2f} s (gravado há ~6 s)")
         check("status mostra 'Salvo às'", wait(lambda: "Salvo às" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))

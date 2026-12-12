@@ -1,8 +1,10 @@
 """Teste de sincronia dos Clipes, sem a sua tela e sem o seu som.
 
 Imagem de teste pisca branca no começo de cada segundo cheio do relógio; o som de teste dá um clique no
-mesmo instante (faixa "Som do PC") e meio segundo depois (faixa "Microfone"). O teste monta clipes de
+mesmo instante (som do PC), meio segundo depois (microfone) e, com o "jogo de teste" ligado, 0,25 s depois
+num volume bem baixo (faixa "Jogo", que o volume automático tem que levantar). O teste monta clipes de
 verdade pelo mesmo caminho do módulo e mede no MP4 final a distância entre flash e clique.
+Clipe 1: sem jogo (faixas Tudo junto, Som do PC, Microfone). Clipe 2: com jogo (Tudo junto, Jogo, Outros sons, Microfone).
 Rode com:  .venv\\Scripts\\python.exe tests\\clips_sync.py
 """
 from __future__ import annotations
@@ -43,7 +45,7 @@ def worker():
         p.stdin.flush()
         while True:
             line = p.stdout.readline().strip()
-            if not line.startswith("lv"):
+            if not line.startswith(("lv", "game ", "log ")):
                 return line
     return p, cmd
 
@@ -92,35 +94,54 @@ time.sleep(4)
 check("gravação rodando com o codificador da placa", ring.alive and ring.segs, f"{ring.encoder}, {len(ring.segs)} pedaços")
 
 results = []
-for n, (wait, secs) in enumerate([(3, 5), (6, 12)], start=1):
+for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
+    if n == 2:
+        check("liga a separação do jogo", cmd("games 1") == "ok")
     time.sleep(wait)
     t_end = time.time()
     t0 = time.perf_counter()
     segs = ring.take(t_end, secs)
     v0 = segs[0].t0
     dur_v = min(t_end, segs[-1].t1) - v0
-    r = cmd(f"tracks {v0:.6f} {v0 + dur_v:.6f} 1.0 {TMP / 'pc.wav'}|{TMP / 'mic.wav'}")
+    r = cmd(f"tracks {v0:.6f} {v0 + dur_v:.6f} 1.0 {TMP} 1")
+    parts = r.split()
+    has_game = parts[5] == "1"
+    audio = [(str(TMP / "mix.wav"), "Tudo junto")]
+    audio += [(str(TMP / "game.wav"), "Jogo"), (str(TMP / "other.wav"), "Outros sons")] if has_game else \
+        [(str(TMP / "other.wav"), "Som do PC")]
+    audio += [(str(TMP / "mic.wav"), "Microfone")]
     out = TMP / f"clip{n}.mp4"
-    dur = build_clip(segs, t_end, str(TMP / "pc.wav"), str(TMP / "mic.wav"), out)
+    dur = build_clip(segs, t_end, audio, out)
     took = time.perf_counter() - t0
     probe = json.loads(subprocess.run([str(paths.FFPROBE), "-v", "error", "-show_streams", "-of", "json", str(out)],
                                       capture_output=True, text=True).stdout)
     kinds = [(s["codec_type"], s.get("tags", {}).get("handler_name", "") if s["codec_type"] == "audio" else "")
              for s in probe["streams"]]
-    vf, pcc, mcc = video_flashes(out), audio_clicks(out, 0), audio_clicks(out, 1)
-    d_pc, d_mic = pair(vf, pcc), pair(vf, mcc, 0.5)
+    names = [k[1] for k in kinds if k[0] == "audio"]
+    vf = video_flashes(out)
+    pcc, mcc = audio_clicks(out, names.index("Outros sons" if has_game else "Som do PC")), audio_clicks(out, names.index("Microfone"))
+    gcc = audio_clicks(out, names.index("Jogo")) if has_game else []
+    mixc = audio_clicks(out, 0)
+    d_pc, d_mic, d_g = pair(vf, pcc), pair(vf, mcc, 0.5), pair(vf, gcc, 0.25)
     print(f"  info  clipe {n}: pediu {secs} s, saiu {dur:.2f} s em {took:.2f} s · flashes {len(vf)} · "
-          f"cliques PC {len(pcc)} · mic {len(mcc)} · {out.stat().st_size / 1e6:.1f} MB")
-    print(f"  info  atraso som-imagem (ms): PC {[round(x * 1000) for x in d_pc]}  mic {[round(x * 1000) for x in d_mic]}")
-    check(f"clipe {n}: 1 vídeo + faixas 'Som do PC' e 'Microfone'",
-          kinds == [("video", ""), ("audio", "Som do PC"), ("audio", "Microfone")], kinds)
-    check(f"clipe {n}: duração ≈ pedida (até +1 s)", secs - 0.1 <= dur <= secs + SEG_TOL if (SEG_TOL := 1.1) else 0, f"{dur:.2f}")
+          f"cliques PC {len(pcc)} · mic {len(mcc)} · jogo {len(gcc)} · tudo junto {len(mixc)} · "
+          f"{out.stat().st_size / 1e6:.1f} MB · volume auto {parts[2:5]}")
+    print(f"  info  atraso som-imagem (ms): PC {[round(x * 1000) for x in d_pc]}  mic {[round(x * 1000) for x in d_mic]}"
+          f"  jogo {[round(x * 1000) for x in d_g]}")
+    want = ["Tudo junto", "Jogo", "Outros sons", "Microfone"] if n == 2 else ["Tudo junto", "Som do PC", "Microfone"]
+    check(f"clipe {n}: 1 vídeo + faixas {want}", kinds == [("video", "")] + [("audio", w) for w in want], kinds)
+    check(f"clipe {n}: duração ≈ pedida (até +1 s)", secs - 0.1 <= dur <= secs + 1.1, f"{dur:.2f}")
     check(f"clipe {n}: salvou rápido", took < 3, f"{took:.2f} s")
     check(f"clipe {n}: todo flash tem seu clique", len(d_pc) == len(vf) >= secs - 1 and len(d_mic) >= len(vf) - 1,
           f"{len(vf)} flashes")
-    worst = max([abs(x) for x in d_pc + d_mic] or [9])
+    check(f"clipe {n}: 'Tudo junto' tem todos os sons", len(mixc) >= (3 if n == 2 else 2) * (len(vf) - 1), f"{len(mixc)} cliques")
+    if n == 2:
+        check("clipe 2: jogo baixinho foi levantado e está em todo segundo", len(d_g) >= len(vf) - 1, f"{len(d_g)} cliques")
+        check("clipe 2: o jogo NÃO vaza na faixa 'Outros sons'", len(pcc) <= len(vf) + 1, f"{len(pcc)} cliques")
+    worst = max([abs(x) for x in d_pc + d_mic + d_g] or [9])
     check(f"clipe {n}: som e imagem juntos (até 20 ms)", worst <= 0.020, f"pior {worst * 1000:.0f} ms")
-    spread = max(d_pc + d_mic) - min(d_pc + d_mic) if d_pc else 9
+    allv = d_pc + d_mic + d_g
+    spread = max(allv) - min(allv) if d_pc else 9
     check(f"clipe {n}: atraso constante (não escorrega)", spread <= 0.005, f"variação {spread * 1000:.1f} ms")
     results.append(worst)
 

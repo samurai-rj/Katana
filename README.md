@@ -60,7 +60,10 @@ O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**,
 Aconteceu algo bom no jogo? Aperte **Ctrl + Alt + F9** e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
 
 - Salva **15 s, 30 s, 1 min ou 2 min**, em 1080p, a **60 ou 30 quadros por segundo**.
-- O som vem em **faixas separadas**: *Som do PC* e *Microfone* (o editor para cortar e desligar faixas vem na próxima etapa).
+- O som vem em **faixas separadas**: *Tudo junto* (a que qualquer player toca), *Jogo*, *Outros sons* (Discord, música...) e *Microfone*. O editor para cortar e desligar faixas vem na próxima etapa.
+- A faixa *Jogo* é o som só do programa que está em **tela cheia**, pego pela captura por programa do Windows 10/11, sem injetar nada no jogo (sem risco com anti-cheat). Sem jogo em tela cheia, vem uma faixa *Som do PC* no lugar de *Jogo* + *Outros sons*.
+- **Volume automático** (pode desligar): cada faixa é ajustada por inteiro ao salvar, até +40 dB. Ajuda em PCs onde o Windows entrega o som do jogo bem mais baixo do que você ouve (comum em fones USB com software próprio, como o Xear). Dica: volume alto dentro do jogo e mais baixo no fone deixa o som do jogo melhor em qualquer gravação.
+- Alguns jogos ficam mudos quando você dá Alt+Tab; esse trecho também fica mudo no clipe.
 - Usa o **chip de vídeo da placa**: no teste com o GTA aberto numa GTX 1070, a placa ficou com a mesma carga, o processador subiu 0,2% e nenhum quadro foi perdido. Placas AMD e Intel usam o codificador delas (ainda não testado).
 - Som e imagem sincronizados: no teste com flash + clique, a diferença ficou abaixo de 1 quadro.
 - Os arquivos vão para a pasta **`Katana Clipes`** dentro da sua pasta de usuário.

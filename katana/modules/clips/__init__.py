@@ -1,5 +1,6 @@
 """Clipes: grava a tela o tempo todo (só os últimos minutos, numa pasta temporária) e um atalho salva um MP4
-com o vídeo e o som em faixas separadas (Som do PC e Microfone). Nada é postado: fica na pasta Katana Clipes."""
+com o vídeo e o som: uma faixa com tudo junto (a que os players tocam) e, separadas para o editor,
+Jogo (captura só do programa em tela cheia), Outros sons e Microfone. Nada é postado: fica na pasta Katana Clipes."""
 from __future__ import annotations
 
 import logging
@@ -33,7 +34,9 @@ class AudioWorker:
         self.replies: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
         self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+        self.game = ""
         self.lv_at = 0.0
+        self.game = ""
 
     def spawn(self) -> None:
         cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else \
@@ -53,6 +56,10 @@ class AudioWorker:
                     self.lv, self.lv_at = {"buf": b, "pc": p, "mic": m}, time.monotonic()
                 except ValueError:
                     pass
+            elif line.startswith("game "):
+                g = line[5:].strip()
+                self.game = "" if g == "-" else g
+                log.info("som do jogo: %s", self.game or "nenhum jogo em tela cheia")
             elif line.startswith("log "):
                 log.warning("áudio dos clipes: %s", line[4:])
             else:
@@ -85,13 +92,15 @@ class AudioWorker:
             except Exception:
                 p.kill()
         self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+        self.game = ""
 
 
 class Clips(Module):
     id = "clips"
     name = "Clipes"
     desc = ("Grava a tela o tempo todo, guardando só os últimos minutos. Aconteceu algo bom no jogo? "
-            "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo e a sua voz em faixas separadas.")
+            "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo, os outros sons e a sua voz "
+            "em faixas separadas.")
     icon = "clips"
     hint = ("Usa o chip de vídeo da placa: quase não pesa no jogo. Os últimos minutos ficam numa pasta temporária "
             "e são apagados ao desligar; nada é enviado para a internet.")
@@ -140,6 +149,13 @@ class Clips(Module):
                 return hid
             raise
 
+    def _setup_audio(self) -> None:
+        self._send_mic()
+        try:
+            self.audio.cmd("games 1")
+        except Exception:
+            log.debug("games", exc_info=True)
+
     def _send_mic(self) -> None:
         name = "-" if not self._get("with_mic", True) else self._get("mic", "")
         try:
@@ -163,7 +179,7 @@ class Clips(Module):
         try:
             self._start_video()
             self.audio.spawn()
-            self._send_mic()
+            self._setup_audio()
         except Exception:
             self.video.stop()
             self.audio.stop()
@@ -206,7 +222,7 @@ class Clips(Module):
                 log.warning("captura de som dos clipes caiu; reabrindo")
                 try:
                     self.audio.spawn()
-                    self._send_mic()
+                    self._setup_audio()
                 except Exception:
                     log.exception("não reabriu o som dos clipes")
 
@@ -228,11 +244,24 @@ class Clips(Module):
             v0 = segs[0].t0
             v1 = min(t_end, segs[-1].t1)
             tmp.mkdir(parents=True, exist_ok=True)
-            pc_wav, mic_wav = tmp / "pc.wav", tmp / "mic.wav"
+            for f in tmp.glob("*.wav"):
+                f.unlink(missing_ok=True)
             with_mic = bool(self._get("with_mic", True))
-            r = self.audio.cmd(f"tracks {v0:.6f} {v1:.6f} 1.0 {pc_wav}|{mic_wav if with_mic else '-'}", timeout=20)
+            gain = "1.0" if self._get("auto_volume", True) else "=1.0"
+            r = self.audio.cmd(f"tracks {v0:.6f} {v1:.6f} {gain} {tmp} {int(with_mic)}", timeout=20)
             if not r.startswith("ok"):
                 raise RuntimeError(r[4:] if r.startswith("err ") else r)
+            parts = r.split()
+            has_game = len(parts) >= 6 and parts[5] == "1"
+            log.info("volume automático: jogo %s dB, outros sons %s dB, microfone %s dB",
+                     parts[2] if has_game else "-", parts[3], parts[4] if with_mic else "-")
+            audio = [(str(tmp / "mix.wav"), "Tudo junto")]
+            if has_game:
+                audio += [(str(tmp / "game.wav"), "Jogo"), (str(tmp / "other.wav"), "Outros sons")]
+            else:
+                audio += [(str(tmp / "other.wav"), "Som do PC")]
+            if with_mic:
+                audio += [(str(tmp / "mic.wav"), "Microfone")]
             paths.CLIPS.mkdir(parents=True, exist_ok=True)
             base = datetime.fromtimestamp(t_end).strftime("Clipe %Y-%m-%d %H-%M-%S")
             out = paths.CLIPS / f"{base}.mp4"
@@ -240,7 +269,7 @@ class Clips(Module):
             while out.exists():
                 out = paths.CLIPS / f"{base} ({k}).mp4"
                 k += 1
-            dur = build_clip(segs, t_end, str(pc_wav), str(mic_wav) if with_mic else None, out)
+            dur = build_clip(segs, t_end, audio, out)
             self.last_file, self.last_at, self.save_error = str(out), time.time(), ""
             log.info("clipe salvo: %s (%.1f s)", out.name, dur)
             if self._get("beep", True):
@@ -252,7 +281,7 @@ class Clips(Module):
             winsound.MessageBeep(winsound.MB_ICONHAND)
             notify.show(self.save_error)
         finally:
-            for f in ("pc.wav", "mic.wav"):
+            for f in ("mix.wav", "game.wav", "other.wav", "mic.wav"):
                 try:
                     (tmp / f).unlink(missing_ok=True)
                 except OSError:
@@ -275,7 +304,9 @@ class Clips(Module):
         hk = label(self.combo)
         if self.last_file and time.time() - self.last_at < 120:
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
-        return f"Gravando · {hk} salva os últimos {self.secs} s", "ok"
+        game = self.audio.game.rsplit(".", 1)[0] if self.audio.game else ""
+        extra = f" · som do jogo: {game}" if game else ""
+        return f"Gravando · {hk} salva os últimos {self.secs} s{extra}", "ok"
 
     def live(self) -> dict | None:
         if not self.running:
@@ -307,6 +338,8 @@ class Clips(Module):
              "options": [{"value": m, "label": m} for m in mics] or [{"value": "", "label": "nenhum encontrado"}]},
             {"key": "with_mic", "label": "Gravar minha voz (faixa separada)", "type": "bool",
              "value": bool(self._get("with_mic", True))},
+            {"key": "auto_volume", "label": "Volume automático (som baixo sobe)", "type": "bool",
+             "value": bool(self._get("auto_volume", True))},
             {"key": "beep", "label": "Bipe ao salvar", "type": "bool", "value": bool(self._get("beep", True))},
             {"key": "save_now", "label": "Salvar agora", "type": "button"},
             {"key": "open_folder", "label": "Abrir pasta dos clipes", "type": "button"},
@@ -333,7 +366,7 @@ class Clips(Module):
             self.cfg[key] = value if key == "quality" else int(value)
             if self.running:                       # recomeça a gravação com o novo ajuste
                 self._start_video()                # (o start fecha a gravação anterior antes)
-        elif key in ("with_mic", "beep"):
+        elif key in ("with_mic", "beep", "auto_volume"):
             self.cfg[key] = bool(value)
             if key == "with_mic" and self.running:
                 self._send_mic()
