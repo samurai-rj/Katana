@@ -77,12 +77,80 @@ function makeCard(m) {
   return el;
 }
 
+
+// ------------------------------------------------------------ atalho que a pessoa escolhe (grava as teclas)
+// nome da tecla (KeyboardEvent.code) -> nome usado no Python (katana/core/hotkeys.py)
+function keyName(code) {
+  let m;
+  if ((m = code.match(/^Key([A-Z])$/))) return m[1].toLowerCase();
+  if ((m = code.match(/^Digit(\d)$/))) return m[1];
+  if ((m = code.match(/^F(\d{1,2})$/))) return "f" + m[1];
+  if ((m = code.match(/^Numpad(\d)$/))) return "num" + m[1];
+  return {
+    Insert: "insert", Delete: "delete", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
+    Pause: "pause", ScrollLock: "scrolllock", Space: "space", ArrowUp: "up", ArrowDown: "down",
+    ArrowLeft: "left", ArrowRight: "right", NumpadAdd: "numadd", NumpadSubtract: "numsub",
+    NumpadMultiply: "nummul", NumpadDivide: "numdiv", NumpadDecimal: "numdot",
+  }[code] || "";
+}
+const MOD_CODES = ["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"];
+let hkActive = null;   // { el, mid, stop }
+
+function hkStart(el, mid) {
+  if (hkActive) hkActive.stop(false);
+  const btn = $(".hk", el);
+  const old = btn.textContent;
+  btn.classList.add("rec");
+  btn.textContent = "Aperte a combinação…";
+  $(".hk-tip", el).textContent = "Esc cancela. Se nada aparecer, a combinação já é de outro programa.";
+  try { api().hotkey_capture(true); } catch (e) { /* sem api: só a tela */ }
+  const onKey = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === "Escape") return stop(false);
+    const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean);
+    if (MOD_CODES.includes(e.code)) {       // só os modificadores por enquanto: mostra o que já está apertado
+      btn.textContent = mods.map((x) => x[0].toUpperCase() + x.slice(1)).join(" + ") + " + …";
+      return;
+    }
+    const k = keyName(e.code);
+    if (!k) { $(".hk-tip", el).textContent = "Essa tecla não pode ser usada como atalho. Tente outra."; return; }
+    stop(true);
+    try {
+      render(await api().set_module_setting(mid, "hotkey", [...mods, k].join("+")));
+      toast("Atalho trocado");
+    } catch (err) {
+      btn.textContent = old;
+      toast(errText(err));
+    }
+  };
+  const onBlur = () => stop(false);
+  function stop(keep) {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onBlur);
+    document.removeEventListener("pointerdown", onOut, true);
+    btn.classList.remove("rec");
+    if (!keep) btn.textContent = old;
+    $(".hk-tip", el).textContent = "Clique para trocar";
+    hkActive = null;
+    try { api().hotkey_capture(false); } catch (e) { /* idem */ }
+  }
+  const onOut = (e) => { if (!btn.contains(e.target)) stop(false); };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onBlur);
+  document.addEventListener("pointerdown", onOut, true);
+  hkActive = { el, mid, stop };
+}
+
+// ------------------------------------------------------------ tempo livre (min + s)
+const secsLabel = (s) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? " " + (s % 60) + " s" : ""}`);
+
 // ------------------------------------------------------------ campos de configuração (vêm do Python)
 const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""}`;
 
 function makeField(mid, f) {
   // <label> repassa cliques para o 1º botão dentro dele: listas e botões usam <div>
-  const el = document.createElement(f.type === "profiles" || f.type === "button" ? "div" : "label");
+  const el = document.createElement(["profiles", "button", "hotkey", "duration"].includes(f.type) ? "div" : "label");
   el.className = "field " + f.type;
   el.dataset.key = f.key;
   const send = async (v) => {
@@ -144,6 +212,34 @@ function makeField(mid, f) {
       }
     });
     return el;
+  } else if (f.type === "hotkey") {
+    el.innerHTML = `<span class="lab"></span><button class="hk" type="button"></button>
+      <small class="hk-tip">Clique para trocar</small><small class="hk-warn" hidden></small>`;
+    $(".hk", el).addEventListener("click", (e) => { e.preventDefault(); if (!hkActive) hkStart(el, mid); });
+  } else if (f.type === "duration") {
+    el.innerHTML = `<span class="lab"></span><b class="val"></b>
+      <div class="dur-presets"></div>
+      <div class="dur-custom"><input type="number" class="dm" min="0" max="${Math.floor(f.max / 60)}" aria-label="minutos"><span>min</span>
+        <input type="number" class="ds" min="0" max="59" aria-label="segundos"><span>s</span>
+        <button class="btn small" type="button">Usar</button></div>
+      <small class="dur-note"></small>`;
+    const pre = $(".dur-presets", el);
+    for (const s of f.presets || []) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pre";
+      b.dataset.s = s;
+      b.textContent = secsLabel(s);
+      b.addEventListener("click", (e) => { e.preventDefault(); send(s); });
+      pre.appendChild(b);
+    }
+    const commit = () => {
+      const m = Math.max(0, parseInt($(".dm", el).value || "0", 10));
+      const s = Math.max(0, parseInt($(".ds", el).value || "0", 10));
+      send(`${m}:${s}`);
+    };
+    $(".dur-custom .btn", el).addEventListener("click", (e) => { e.preventDefault(); commit(); });
+    $$(".dur-custom input", el).forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") commit(); }));
   } else if (f.type === "button") {
     el.innerHTML = '<button class="btn small"><span class="lab"></span></button>';
     $("button", el).addEventListener("click", (e) => {
@@ -195,7 +291,20 @@ function updateField(el, f) {
   if (f.type === "profiles") return updateProfiles(el, f);
   const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
   if (f.type === "bool") $("input", el).checked = !!f.value;
-  else if (f.type === "range" && !busy) {
+  else if (f.type === "hotkey") {
+    if (!$(".hk", el).classList.contains("rec")) $(".hk", el).textContent = f.text;
+    const w = $(".hk-warn", el);
+    w.textContent = f.warn || "";
+    w.hidden = !f.warn;
+  } else if (f.type === "duration") {
+    $(".val", el).textContent = secsLabel(f.value);
+    $$(".pre", el).forEach((b) => b.classList.toggle("on", +b.dataset.s === f.value));
+    if (!el.contains(document.activeElement)) {
+      $(".dm", el).value = Math.floor(f.value / 60);
+      $(".ds", el).value = f.value % 60;
+    }
+    $(".dur-note", el).textContent = `De ${f.min} s até ${f.max / 60} min. ${f.note || ""}`;
+  } else if (f.type === "range" && !busy) {
     $("input", el).value = f.value;
     $(".val", el).textContent = fmt(f, f.value);
   } else if (f.type === "select") {
@@ -291,8 +400,25 @@ function live(data) {
   }
 }
 
-function renderModules(list) {
-  const box = $("#mods");
+function catBox(cats, id) {
+  let sec = $(`#mods .cat[data-cat="${id}"]`);
+  if (!sec) {
+    const info = (cats || []).find((c) => c.id === id) || { id, name: id, desc: "" };
+    sec = document.createElement("section");
+    sec.className = "cat";
+    sec.dataset.cat = id;
+    sec.innerHTML = '<header class="cat-head"><h2></h2><p></p></header><div class="mods"></div>';
+    $("h2", sec).textContent = info.name;
+    $("p", sec).textContent = info.desc;
+    // na ordem das categorias
+    const order = (cats || []).map((c) => c.id);
+    const after = $$("#mods .cat").find((x) => order.indexOf(x.dataset.cat) > order.indexOf(id));
+    $("#mods").insertBefore(sec, after || null);
+  }
+  return $(".mods", sec);
+}
+
+function renderModules(list, cats) {
   const seen = new Set();
   for (const m of list) {
     seen.add(m.id);
@@ -300,7 +426,7 @@ function renderModules(list) {
     if (!c) {
       c = { el: makeCard(m) };
       cards.set(m.id, c);
-      box.appendChild(c.el);
+      catBox(cats, m.category || "other").appendChild(c.el);
     }
     c.ready = m.ready;
     const el = c.el;
@@ -329,6 +455,7 @@ function renderModules(list) {
     el.classList.toggle("wide", m.ready && (m.settings || []).length > 2);
   }
   for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
+  $$("#mods .cat").forEach((s) => (s.hidden = !$(".mod", s)));
 }
 
 
@@ -675,7 +802,7 @@ $("#btn-quit").addEventListener("click", () => api().quit());
 function render(st) {
   if (!st) return;
   $("#ver").textContent = "v" + st.version + (st.dev ? " · dev" : "");
-  renderModules(st.modules);
+  renderModules(st.modules, st.categories);
   $("#set-startup").checked = st.app.startup;
   $("#set-open").checked = st.app.open_on_start;
   $("#data-path").textContent = st.paths.data;

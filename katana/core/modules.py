@@ -22,6 +22,7 @@ class Module:
     hint: str = ""          # dica curta mostrada no cartão (ex.: como configurar o Discord)
     ready: bool = True      # False = aparece como "em breve" e não liga
     needs_admin: bool = False
+    category: str = "audio"  # em qual quadro da tela Módulos aparece (ver CATEGORIES)
 
     def __init__(self, config: "Config", changed: Callable[[], None]) -> None:
         self.config = config
@@ -68,10 +69,69 @@ class Module:
         text, level = self.status()
         return {
             "id": self.id, "name": self.name, "desc": self.desc, "icon": self.icon, "hint": self.hint,
+            "category": self.category,
             "ready": self.ready, "enabled": bool(self.cfg.get("enabled")) and self.ready,
             "running": self.running, "status": text, "level": level,
             "settings": self.settings() if self.ready else [],
         }
+
+
+CATEGORIES = [   # ordem e títulos dos quadros da tela Módulos
+    {"id": "audio", "name": "Áudio", "desc": "Microfone, som do PC e dispositivos"},
+    {"id": "video", "name": "Clipes e vídeo", "desc": "Gravação da tela e clipes do jogo"},
+    {"id": "other", "name": "Outros", "desc": ""},
+]
+
+
+# ------------------------------------------------------------ campos usados por mais de um módulo
+MIN_SECS, MAX_SECS = 5, 600
+
+
+def duration_field(secs: int, label: str = "Quanto tempo salvar", note: str = "") -> dict:
+    return {"key": "secs", "label": label, "type": "duration", "value": int(secs),
+            "min": MIN_SECS, "max": MAX_SECS, "note": note,
+            "presets": [15, 30, 60, 120, 300]}
+
+
+def parse_secs(value) -> int:
+    """Aceita número de segundos (ou "m:ss"). Levanta ValueError com texto para a pessoa."""
+    try:
+        if isinstance(value, str) and ":" in value:
+            m, s = value.split(":", 1)
+            v = int(m or 0) * 60 + int(s or 0)
+        else:
+            v = int(round(float(value)))
+    except (TypeError, ValueError):
+        raise ValueError("Tempo inválido") from None
+    if not MIN_SECS <= v <= MAX_SECS:
+        raise ValueError(f"Escolha entre {MIN_SECS} segundos e {MAX_SECS // 60} minutos")
+    return v
+
+
+def hotkey_field(combo: str) -> dict:
+    from .hotkeys import label, warning
+    return {"key": "hotkey", "label": "Atalho", "type": "hotkey", "value": combo, "text": label(combo),
+            "warn": warning(combo)}
+
+
+def change_hotkey(m: "Module", value, callback, current: str, hid: int | None) -> tuple[str, int | None]:
+    """Troca o atalho de um módulo. Devolve (combinação, id do registro). Se não der, mantém o antigo."""
+    from .hotkeys import hotkeys, label, normalize, taken_by
+    combo = normalize(value)
+    other = taken_by(m.config, m.id, combo)
+    if other:
+        raise ValueError(f"{label(combo)} já é do {other}. Escolha outra combinação.")
+    if m.running and combo != current:
+        try:
+            new = hotkeys.register(combo, callback)
+        except RuntimeError:
+            raise RuntimeError(f"{label(combo)} já é usado por outro programa (Discord, Medal, o próprio jogo…). "
+                               "Escolha outra combinação.") from None
+        if hid is not None:
+            hotkeys.unregister(hid)
+        hid = new
+    m.cfg["hotkey"] = combo
+    return combo, hid
 
 
 class Registry:

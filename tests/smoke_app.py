@@ -82,6 +82,10 @@ def driver(app: kapp.App) -> None:
               wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 5))
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v" + __import__("katana").__version__), ver)
+        cats = js(app, "[...document.querySelectorAll('#mods .cat')].map(c => c.querySelector('h2').textContent + ':' + "
+                       "[...c.querySelectorAll('.mod h3')].map(h => h.textContent).join('|')).join(' / ')")
+        check("módulos separados em quadros (Áudio / Clipes e vídeo / Outros)",
+              cats and cats.startswith("Áudio:Microfone Limpo|Replay de Áudio|Perfis de Áudio / Clipes e vídeo:Clipes"), cats)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 
@@ -146,6 +150,35 @@ def driver(app: kapp.App) -> None:
         n = wait(lambda: len(list(kpaths.REPLAYS.glob("*.mp3"))) >= 2, 8)
         check("trocar atalho e botão 'Salvar agora' funcionam", old_ok and n,
               f"atalho={rp.combo} arquivos={[p.name for p in kpaths.REPLAYS.glob('*')]} erro={rp.save_error}")
+        # atalho livre: recusa os que atrapalham, aceita qualquer combinação razoável
+        r = js_call(app, "window.pywebview.api.set_module_setting('replay', 'hotkey', 'q')")
+        check("recusa atalho sem Ctrl/Alt (tecla solta)", str(r).startswith("ERR") and rp.combo == "ctrl+alt+f12", r)
+        r = js_call(app, "window.pywebview.api.set_module_setting('replay', 'hotkey', 'ctrl+c')")
+        check("recusa Ctrl + letra (copiar/colar)", str(r).startswith("ERR") and rp.combo == "ctrl+alt+f12", r)
+        # a tela grava as teclas: clica no botão e aperta Ctrl + Shift + F7
+        hk = f"{rcard}.querySelector('.field.hotkey .hk')"
+        js(app, f"{hk}.click()")
+        susp = wait(lambda: hotkeys._suspended, 3)
+        rec = js(app, f"{hk}.textContent")
+        js(app, "window.dispatchEvent(new KeyboardEvent('keydown', {code: 'ControlLeft', key: 'Control', ctrlKey: true}));"
+                "window.dispatchEvent(new KeyboardEvent('keydown', {code: 'F7', key: 'F7', ctrlKey: true, shiftKey: true}))")
+        ok = wait(lambda: rp.combo == "ctrl+shift+f7", 4)
+        shown = wait(lambda: js(app, f"{hk}.textContent") == "Ctrl + Shift + F7" and js(app, f"{hk}.textContent"), 3)
+        check("gravar atalho na tela: solta os atalhos, pega Ctrl + Shift + F7 e mostra",
+              susp and "Aperte" in (rec or "") and ok and shown and not hotkeys._suspended,
+              f"suspenso={susp} texto={rec!r} combo={rp.combo} mostra={shown!r}")
+        hotkeys.simulate(rp._hid)
+        n = wait(lambda: len(list(kpaths.REPLAYS.glob("*.mp3"))) >= 3, 8)
+        check("atalho novo funciona", n, str([p.name for p in kpaths.REPLAYS.glob("*")]))
+        # tempo livre: 5 min 3 s
+        js_call(app, "window.pywebview.api.set_module_setting('replay', 'secs', '5:03')")
+        val = wait(lambda: js(app, f"{rcard}.querySelector('.field.duration .val').textContent") == "5 min 3 s"
+                   and js(app, f"{rcard}.querySelector('.field.duration .val').textContent"), 3)
+        st = js(app, f"{rcard}.querySelector('.st').textContent") or ""
+        check("tempo livre: 5 min 3 s vale e aparece", rp.secs == 303 and val and ("5 min 3 s" in st or "Salvo às" in st), f"{rp.secs} {val!r} {st!r}")
+        r = js_call(app, "window.pywebview.api.set_module_setting('replay', 'secs', '20:00')")
+        check("recusa tempo acima de 10 min", str(r).startswith("ERR") and rp.secs == 303, r)
+        js_call(app, "window.pywebview.api.set_module_setting('replay', 'secs', '30')")
         pid = rp.proc.pid
         rp.proc.kill()
         check("captura reabre sozinha se cair", wait(lambda: rp.proc and rp.proc.pid != pid and rp.proc.poll() is None, 8))
@@ -159,8 +192,11 @@ def driver(app: kapp.App) -> None:
         js_call(app, "window.pywebview.api.set_module_setting('clips', 'secs', '15')")
         js_call(app, "window.pywebview.api.set_module('clips', true)")
         check("Clipes liga (gravação + som + atalho)", cl.running and cl.video.alive and cl.audio.alive and cl._hid,
-              cl.error or cl.video.last_error)
+              f"rodando={cl.running} video={cl.video.alive} som={cl.audio.alive} atalho={cl._hid} erro={cl.error!r}")
         check("status 'Gravando'", wait(lambda: "Gravando" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
+        r = js_call(app, f"window.pywebview.api.set_module_setting('replay', 'hotkey', '{cl.combo}')")
+        check("recusa atalho que já é do outro módulo (Clipes)", str(r).startswith("ERR") and "Clipes" in str(r)
+              and rp.combo == "ctrl+shift+f7", r)
         check("medidor mostra o que já está gravado", wait(lambda: (js(app, f"{ccard}.querySelector('.meter.mem b')?.textContent") or "")[:2] in ("4/", "5/", "6/", "7/"), 10),
               js(app, f"{ccard}.querySelector('.meter.mem b')?.textContent"))
         hotkeys.simulate(cl._hid)
@@ -188,6 +224,12 @@ def driver(app: kapp.App) -> None:
         check("gravação reabre sozinha se cair (em até 2 s)", back and time.time() - t_kill < 2, f"{time.time() - t_kill:.1f} s")
         check("ao reabrir, guarda o que já estava gravado", len(cl.video.segs) >= n_before > 0,
               f"{n_before} pedaços antes, {len(cl.video.segs)} depois")
+        js_call(app, "window.pywebview.api.set_module_setting('clips', 'secs', '303')")
+        note = js(app, f"{ccard}.querySelector('.field.duration .dur-note').textContent") or ""
+        check("Clipes: tempo livre muda a gravação na hora (sem reiniciar) e mostra o custo",
+              cl.secs == 303 and cl.video.keep == int(305 / 1) + 3 and cl.video.proc.pid != ffpid and cl.video.alive
+              and "no disco" in note, f"keep={cl.video.keep} nota={note!r}")
+        js_call(app, "window.pywebview.api.set_module_setting('clips', 'secs', '15')")
         js_call(app, "window.pywebview.api.set_module('clips', false)")
         check("Clipes desliga: solta atalho, fecha FFmpeg e apaga os pedaços",
               not cl.running and cl._hid is None and not cl.video.alive and not kpaths.CLIPBUF.exists())

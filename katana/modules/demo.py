@@ -12,6 +12,7 @@ class Demo(Module):
     name = "Módulo de teste"
     desc = "Só existe no modo de desenvolvimento. Conta segundos enquanto está ligado."
     icon = "flask"
+    category = "other"
 
     def __init__(self, *a) -> None:
         super().__init__(*a)

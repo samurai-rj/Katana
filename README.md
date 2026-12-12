@@ -15,7 +15,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | Módulo | Status |
 |---|---|
 | 🎙️ **Microfone Limpo**: tira o barulho de fundo e nivela a voz para o Discord e os jogos, com qualquer placa de vídeo | ✅ pronto |
-| ⏪ **Replay de Áudio**: um atalho salva os últimos 15 s a 2 min do som do PC (e da sua voz) em MP3 | ✅ pronto |
+| ⏪ **Replay de Áudio**: um atalho salva os últimos segundos (até 10 min) do som do PC (e da sua voz) em MP3 | ✅ pronto |
 | 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo e a sua voz em faixas separadas | ✅ pronto |
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 🎮 Modo Jogo, Overlay de FPS, Faxina honesta | planejado |
@@ -43,23 +43,23 @@ Medido na bancada de testes (fala + ruído, `tests/dsp_bench.py`): o ventilador 
 
 ## ⏪ Replay de Áudio
 
-Aconteceu algo engraçado na call ou no jogo? Aperte **Ctrl + Alt + F10** e os últimos segundos viram um MP3.
+Aconteceu algo engraçado na call ou no jogo? Aperte o atalho (de fábrica **Ctrl + Alt + F10**) e os últimos segundos viram um MP3.
 
-- Salva **15 s, 30 s, 1 min ou 2 min**, com ou sem a sua voz (com volume da voz ajustável).
+- Salva **o tempo que você quiser, de 5 s a 10 min** (ex.: 5 min 3 s), com ou sem a sua voz (com volume da voz ajustável).
 - MP3 leve: 1 minuto dá uns 350 KB, cabe tranquilo no Discord.
 - Os arquivos vão para a pasta **`Katana Replays`** dentro da sua pasta de usuário (botão *Abrir pasta dos replays*).
 - Bipe e aviso perto do relógio quando salva, para você saber mesmo no meio do jogo.
-- Atalho trocável. Se outro programa (Medal, overlay da NVIDIA...) já usa o atalho, o Katana avisa e escolhe outro livre.
+- **Você escolhe o atalho**: clique nele e aperte a combinação que quiser. O Katana recusa as que atrapalham (tecla solta, Ctrl + C...), avisa quando outro programa ou outro módulo já usa a combinação e alerta sobre Ctrl + Alt + letra (igual ao AltGr do teclado ABNT).
 
-> **Privacidade:** o som fica só na memória do PC, sempre por cima dos últimos 2 minutos. Nenhum arquivo é criado até você apertar o atalho, e nada sai do seu computador. Avise quem está na call se for gravar.
+> **Privacidade:** o som fica só na memória do PC, sempre por cima dos últimos segundos que você escolheu. Nenhum arquivo é criado até você apertar o atalho, e nada sai do seu computador. Avise quem está na call se for gravar.
 
-O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**, o Windows só avisa quando aquela combinação é apertada.
+O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**, o Windows só avisa quando aquela combinação é apertada. Só na hora de escolher um atalho novo a janela do Katana olha a tecla que você aperta dentro dela.
 
 ## 🎬 Clipes
 
-Aconteceu algo bom no jogo? Aperte **Ctrl + Alt + F9** e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
+Aconteceu algo bom no jogo? Aperte o atalho (de fábrica **Ctrl + Alt + F9**, troque pelo que quiser) e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
 
-- Salva **15 s, 30 s, 1 min ou 2 min**, em 1080p, a **60 ou 30 quadros por segundo**.
+- Salva **o tempo que você quiser, de 5 s a 10 min**, em 1080p, a **60 ou 30 quadros por segundo**. A tela mostra quanto isso ocupa enquanto grava (5 min em qualidade Média ≈ 450 MB temporários no disco e ≈ 200 MB de memória).
 - O som vem em **faixas separadas**: *Tudo junto* (a que qualquer player toca), *Jogo*, *Outros sons* (Discord, música...) e *Microfone*.
 - **Biblioteca** (página *Clipes*): miniaturas, player dentro do Katana, renomear, mostrar na pasta e apagar (vai para a Lixeira).
 - **Editor**: arraste as alças vermelhas (ou *Começo aqui* / *Fim aqui*, teclas I e O), ligue/desligue faixas ouvindo a prévia e salve. Sai um clipe **novo**; o original não muda. Um clipe de 30 s em 1080p60 fica pronto em ~5 s numa GTX 1070.
@@ -70,7 +70,7 @@ Aconteceu algo bom no jogo? Aperte **Ctrl + Alt + F9** e os últimos segundos vi
 - Som e imagem sincronizados: no teste com flash + clique, a diferença ficou abaixo de 1 quadro.
 - Os arquivos vão para a pasta **`Katana Clipes`** dentro da sua pasta de usuário.
 
-> **Privacidade:** os últimos minutos ficam numa pasta temporária (`%LOCALAPPDATA%\Katana\clipbuf`), sempre reescrita por cima, e são apagados quando você desliga o módulo. Nada sai do seu computador.
+> **Privacidade:** os últimos minutos ficam numa pasta temporária (`%LOCALAPPDATA%\Katana\clipbuf`), onde cada pedaço antigo é apagado assim que sai do tempo escolhido, e são apagados quando você desliga o módulo. Nada sai do seu computador.
 
 O Katana usa o [FFmpeg](https://ffmpeg.org) (licença LGPL, build de [BtbN](https://github.com/BtbN/FFmpeg-Builds)) para gravar e montar os vídeos. A licença vai junto, na pasta `ffmpeg`.
 

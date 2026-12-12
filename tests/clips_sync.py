@@ -187,13 +187,14 @@ check("queda: som continua junto da imagem (até 20 ms)", d_pc and max(abs(x) fo
 check("queda: o MP4 abre sem erro e os quadros só avançam no tempo", dec.returncode == 0 and not dec_err.strip()
       and mono and len(dts) > 100, f"{len(dts)} quadros {dec_err.strip()[-200:]}")
 
-time.sleep(14)
+from katana.modules.clips.recorder import GRACE  # noqa: E402
+time.sleep(14 + GRACE)
 check("rodada antiga apagada quando sai da lista", not (TMP / "buf" / f"r{runs[0]}").exists() or
       any(sg.run == runs[0] for sg in ring.segs), [d.name for d in (TMP / "buf").iterdir()])
 check("só guarda os últimos ~20 s (pedaços antigos saem da lista)", len(ring.segs) <= ring.keep,
       f"{len(ring.segs)} pedaços, {ring.buffered:.1f} s contando o buraco da queda")
 n_files = len(list((TMP / "buf").rglob("*.ts")))
-check("pasta temporária não cresce sem parar", n_files <= 20 + 3 + 30 + 1, f"{n_files} arquivos")
+check("pasta temporária não cresce sem parar", n_files <= 20 + 3 + GRACE + 1, f"{n_files} arquivos")
 ring.stop()
 p.stdin.write("quit\n")
 p.stdin.flush()

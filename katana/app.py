@@ -13,7 +13,7 @@ import webview
 from . import APP_NAME, __version__
 from .core import logs, notify, paths, single, startup, webmem
 from .core.config import Config
-from .core.modules import Registry
+from .core.modules import CATEGORIES, Registry
 from .core.tray import Tray
 from .modules import ALL
 
@@ -43,6 +43,12 @@ class Api:
     def set_module_setting(self, mid: str, key: str, value) -> dict:
         self._app.registry.set_setting(mid, key, value)
         return self._app.state()
+
+    def hotkey_capture(self, on: bool) -> bool:
+        """A tela vai "gravar" um atalho novo: solta os atalhos do Katana enquanto isso."""
+        from .core.hotkeys import hotkeys
+        hotkeys.suspend(bool(on))
+        return True
 
     def set_startup(self, on: bool) -> dict:
         self._app.set_startup(bool(on))
@@ -149,6 +155,7 @@ class App:
             "version": __version__,
             "dev": DEV,
             "modules": self.registry.snapshot(),
+            "categories": CATEGORIES,
             "app": {
                 "startup": startup.is_enabled(),
                 "open_on_start": bool(self.config["app"]["open_on_start"]),

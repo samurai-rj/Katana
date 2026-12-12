@@ -15,15 +15,20 @@ from datetime import datetime
 
 from ...core import notify, paths
 from ...core.hotkeys import CHOICES, hotkeys, label
-from ...core.modules import Module
+from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
 from .recorder import VideoRing, build_clip
 
 log = logging.getLogger("katana.clips")
 
-DURATIONS = [15, 30, 60, 120]
-KEEP = 120                       # a gravação guarda sempre 2 min: trocar a duração não reinicia nada
 DEFAULT_HK = "ctrl+alt+f9"       # o Replay de Áudio usa Ctrl+Alt+F10
 QUALITIES = {"alta": "Alta (arquivo maior)", "media": "Média", "leve": "Leve (arquivo menor)"}
+
+
+def fmt_secs(s: int) -> str:
+    m, s = divmod(int(s), 60)
+    if not m:
+        return f"{s} s"
+    return f"{m} min" + (f" {s} s" if s else "")
 
 
 class AudioWorker:
@@ -102,6 +107,7 @@ class Clips(Module):
             "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo, os outros sons e a sua voz "
             "em faixas separadas.")
     icon = "clips"
+    category = "video"
     hint = ("Usa o chip de vídeo da placa: quase não pesa no jogo. Os últimos minutos ficam numa pasta temporária "
             "e são apagados ao desligar; nada é enviado para a internet.")
 
@@ -150,11 +156,20 @@ class Clips(Module):
             raise
 
     def _setup_audio(self) -> None:
+        self._send_keep()
         self._send_mic()
         try:
             self.audio.cmd("games 1")
         except Exception:
             log.debug("games", exc_info=True)
+
+    def _send_keep(self) -> None:
+        """A gravação guarda um pouco mais do que o tempo do clipe (o atalho pode chegar no meio de um pedaço)."""
+        self.video.set_keep(self.secs + 2)
+        try:
+            self.audio.cmd(f"keep {self.secs + 4}")
+        except Exception:
+            log.debug("keep", exc_info=True)
 
     def _send_mic(self) -> None:
         name = "-" if not self._get("with_mic", True) else self._get("mic", "")
@@ -167,7 +182,7 @@ class Clips(Module):
         with self._vlock:
             if self._stopping:                 # desligaram enquanto esperava a vez
                 return
-            self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=KEEP,
+            self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=self.secs + 2,
                              keep_old=keep_old)
 
     # ------------------------------------------------------------ ligar/desligar
@@ -316,7 +331,7 @@ class Clips(Module):
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
         game = self.audio.game.rsplit(".", 1)[0] if self.audio.game else ""
         extra = f" · som do jogo: {game}" if game else ""
-        return f"Gravando · {hk} salva os últimos {self.secs} s{extra}", "ok"
+        return f"Gravando · {hk} salva os últimos {fmt_secs(self.secs)}{extra}", "ok"
 
     def live(self) -> dict | None:
         if not self.running:
@@ -328,6 +343,15 @@ class Clips(Module):
                 "mic": -120.0 if stale or not with_mic else self.audio.lv["mic"],
                 "with_mic": with_mic, "saving": self.saving}
 
+    def _cost_note(self) -> str:
+        """Quanto a gravação ocupa enquanto liga (disco temporário + memória do som), para a pessoa decidir."""
+        mbps = {"alta": 20, "media": 12, "leve": 6}.get(self._get("quality", "alta"), 20)   # medido em clipes de jogo reais
+        s = self.secs + 2
+        disk = s * mbps / 8
+        ram = s * 0.67
+        f = lambda mb: f"{mb / 1000:.1f} GB".replace(".", ",") if mb >= 1000 else f"{mb:.0f} MB"
+        return f"Enquanto grava: ~{f(disk)} no disco (temporário) e ~{f(ram)} de memória."
+
     def settings(self) -> list[dict]:
         from ...core import audio
         try:
@@ -335,11 +359,8 @@ class Clips(Module):
         except Exception:
             mics = []
         return [
-            {"key": "secs", "label": "Quanto tempo salvar", "type": "select", "value": str(self.secs),
-             "options": [{"value": str(s), "label": f"Últimos {s} s" if s < 60 else f"Últimos {s // 60} min"}
-                         for s in DURATIONS]},
-            {"key": "hotkey", "label": "Atalho", "type": "select", "value": self.combo,
-             "options": [{"value": k, "label": v} for k, v in CHOICES.items()]},
+            duration_field(self.secs, note=self._cost_note()),
+            hotkey_field(self.combo),
             {"key": "quality", "label": "Qualidade", "type": "select", "value": self._get("quality", "alta"),
              "options": [{"value": k, "label": v} for k, v in QUALITIES.items()]},
             {"key": "fps", "label": "Quadros por segundo", "type": "select", "value": str(self._get("fps", 60)),
@@ -357,19 +378,11 @@ class Clips(Module):
 
     def set_setting(self, key: str, value) -> None:
         if key == "secs":
-            v = int(value)
-            if v not in DURATIONS:
-                raise ValueError(value)
-            self.cfg["secs"] = v
+            self.cfg["secs"] = parse_secs(value)
+            if self.running:
+                self._send_keep()
         elif key == "hotkey":
-            if value not in CHOICES:
-                raise ValueError(value)
-            if self.running and value != self.combo:
-                new = hotkeys.register(value, self.save)
-                if self._hid is not None:
-                    hotkeys.unregister(self._hid)
-                self._hid = new
-            self.cfg["hotkey"] = value
+            _, self._hid = change_hotkey(self, value, self.save, self.combo, self._hid)
         elif key in ("quality", "fps"):
             if (key == "quality" and value not in QUALITIES) or (key == "fps" and str(value) not in ("30", "60")):
                 raise ValueError(value)

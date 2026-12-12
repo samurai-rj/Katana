@@ -5,6 +5,7 @@ loopback usa COM do seu jeito; se der problema, só este processo cai e o Katana
 
 Protocolo (uma linha por comando, pelo stdin):
     mic <nome>|-              escolhe o microfone ('-' = sem microfone)
+    keep <segs>               quanto tempo guardar na memória (o que já estava guardado continua)
     dump <segs> <mic 0|1> <ganho_mic> <caminho>   ->  ok <segs_reais> | err <motivo>
     games 1|0                 Clipes: liga/desliga a separação do som do jogo (captura por programa)
     tracks <t0> <t1> <ganho_mic> <pasta> <mic 0|1>   (Clipes: faixas separadas, por horário)
@@ -27,7 +28,8 @@ import warnings
 import numpy as np
 
 SR = 48000
-SECS = 122
+SECS = 122                       # quanto guardar até o Katana mandar "keep"
+MAX_SECS = 1260                  # teto (21 min): 20 min de clipe + folga
 CHUNK = 2400                     # 50 ms
 FAKE = os.environ.get("KATANA_REPLAY_FAKE") in ("1", "sync")
 # "sync": em vez de bipes soltos, um clique curto em cada segundo cheio do relógio (som do PC) e em cada
@@ -37,8 +39,8 @@ LAT = float(os.environ.get("KATANA_AUDIO_LAT", "0"))   # atraso da placa de som 
 
 
 class Ring:
-    def __init__(self, ch: int) -> None:
-        self.buf = np.zeros((SR * SECS, ch), np.int16)
+    def __init__(self, ch: int, secs: float = SECS) -> None:
+        self.buf = np.zeros((max(1, int(SR * secs)), ch), np.int16)
         self.w = 0
         self.filled = 0
         self.last = time.monotonic()
@@ -64,6 +66,18 @@ class Ring:
             self.w = end % len(self.buf)
             self.filled = min(len(self.buf), self.filled + n)
             self.last = time.monotonic() if t_end is None else t_end
+
+    def resize(self, secs: float) -> None:
+        """Muda quanto o anel guarda, mantendo o som mais recente que couber."""
+        n = max(1, int(SR * secs))
+        with self.lock:
+            if n == len(self.buf):
+                return
+            k = min(self.filled, n)
+            idx = (self.w - k + np.arange(k)) % len(self.buf)
+            nb = np.zeros((n, self.buf.shape[1]), np.int16)
+            nb[:k] = self.buf[idx]
+            self.buf, self.w, self.filled = nb, k % n, k
 
     def fill_gap(self) -> None:
         """Sem nada tocando, o Windows não manda dados: completa o buraco com silêncio."""
@@ -98,8 +112,16 @@ class Ring:
 
 pc = Ring(2)
 mic = Ring(1)
-game = Ring(2)                  # só o som do jogo (captura por programa)
-other = Ring(2)                 # tudo MENOS o jogo (Discord, música...) — enquanto houver jogo
+game = Ring(2, 1)               # só o som do jogo (captura por programa); cresce com "games 1"
+other = Ring(2, 1)              # tudo MENOS o jogo (Discord, música...) — enquanto houver jogo
+keep_secs = {"v": SECS}
+
+
+def set_keep(secs: float) -> None:
+    secs = max(5.0, min(MAX_SECS, secs))
+    keep_secs["v"] = secs
+    for r in (pc, mic) + ((game, other) if games_on["v"] else ()):
+        r.resize(secs)
 games_on = {"v": False}
 game_state = {"name": "", "pid": 0}
 other_spans: list[list] = []    # [início, fim|None] em time.monotonic: quando o anel "other" valia
@@ -450,6 +472,11 @@ def main() -> None:
                 print(f"ok {got:.2f}", flush=True)
             elif parts[0] == "games":
                 games_on["v"] = parts[1] == "1"
+                for r in (game, other):            # só ocupa memória com o som do jogo quando os Clipes pedem
+                    r.resize(keep_secs["v"] if games_on["v"] else 1)
+                print("ok", flush=True)
+            elif parts[0] == "keep":
+                set_keep(float(parts[1]))
                 print("ok", flush=True)
             elif parts[0] == "tracks":
                 # tracks <t0> <t1> <ganho_mic> <pasta> <mic 0|1>   ("=1.0" = sem volume automático)

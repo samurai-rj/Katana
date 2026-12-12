@@ -27,6 +27,7 @@ log = logging.getLogger("katana.clips")
 
 SEG = 1.0                      # segundos por pedaço
 FAKE = os.environ.get("KATANA_CLIPS_FAKE") == "1"
+GRACE = 15                     # pedaços que saíram da lista e ainda ficam no disco (clipe sendo montado)
 QUALITY = {"alta": (21, "40M"), "media": (25, "20M"), "leve": (29, "10M")}   # (cq, teto de bitrate)
 NOWIN = subprocess.CREATE_NO_WINDOW
 # carimba cada quadro com o relógio do PC (em microssegundos) no instante em que ele é capturado
@@ -96,6 +97,7 @@ class VideoRing:
         self.encoder = ""
         self.started_at = 0.0
         self.run = 0
+        self.retired: collections.deque[Seg] = collections.deque()   # saíram da lista; apagados com atraso
         self.run_size: dict[int, str] = {}       # rodada -> "1920x1080" (resolução da tela naquela rodada)
 
     # ------------------------------------------------------------ ligar/desligar
@@ -111,6 +113,7 @@ class VideoRing:
         if not keep_old:
             with self.cond:
                 self.segs.clear()
+                self.retired.clear()
             self.run_size.clear()
             self._clean()
         self.run += 1
@@ -118,8 +121,7 @@ class VideoRing:
         folder = paths.CLIPBUF / f"r{run}"
         folder.mkdir(parents=True, exist_ok=True)
         self._prune()
-        self.keep = int(keep_secs / SEG) + 3
-        wrap = self.keep + 30                       # folga: um pedaço só é reescrito bem depois de sair da lista
+        self.set_keep(keep_secs)
         if FAKE:
             src = (f"testsrc2=size=1280x720:rate={fps},realtime,{STAMP},"
                    f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='lt(mod(t,1),0.1)',format=yuv420p")
@@ -133,7 +135,7 @@ class VideoRing:
                "-fps_mode", "passthrough", "-enc_time_base", "-1",
                *_enc_args(enc, quality, fps),
                "-f", "segment", "-segment_time", str(SEG), "-segment_format", "mpegts",
-               "-segment_wrap", str(wrap), "-reset_timestamps", "0",
+               "-reset_timestamps", "0",
                "-segment_list", "pipe:1", "-segment_list_type", "csv",
                str(folder / "seg%04d.ts")]
         self.anchor = None
@@ -160,9 +162,14 @@ class VideoRing:
         self._end_proc()
         with self.cond:
             self.segs.clear()
+            self.retired.clear()
             self.cond.notify_all()
         self.run_size.clear()
         self._clean()
+
+    def set_keep(self, keep_secs: float) -> None:
+        """Quanto guardar. Pode mudar com a gravação rodando: aumentar não perde nada; diminuir solta o excesso."""
+        self.keep = int(keep_secs / SEG) + 3
 
     def _clean(self) -> None:
         if paths.CLIPBUF.exists():
@@ -171,7 +178,7 @@ class VideoRing:
     def _prune(self) -> None:
         """Apaga as pastas de rodadas antigas que não têm mais nenhum pedaço na lista."""
         with self.lock:
-            used = {sg.run for sg in self.segs} | {self.run}
+            used = {sg.run for sg in self.segs} | {sg.run for sg in self.retired} | {self.run}
         if not paths.CLIPBUF.exists():
             return
         for d in paths.CLIPBUF.iterdir():
@@ -225,12 +232,22 @@ class VideoRing:
             except ValueError:
                 continue
             old_run_gone = False
+            drop: list[Seg] = []
             with self.cond:
                 self.segs.append(Seg(folder / Path(name).name, anchor + s0, anchor + s1, run))
                 while len(self.segs) > self.keep:
-                    gone = self.segs.popleft()
-                    old_run_gone |= gone.run != run and (not self.segs or self.segs[0].run != gone.run)
+                    self.retired.append(self.segs.popleft())
+                # um pedaço que saiu da lista só é apagado GRACE s depois: um clipe sendo montado ainda pode lê-lo
+                while len(self.retired) > GRACE:
+                    gone = self.retired.popleft()
+                    drop.append(gone)
+                    old_run_gone |= gone.run != run and not any(x.run == gone.run for x in self.retired)
                 self.cond.notify_all()
+            for gone in drop:
+                try:
+                    gone.path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if old_run_gone:                           # o último pedaço de uma rodada antiga saiu: apaga a pasta
                 self._prune()
 

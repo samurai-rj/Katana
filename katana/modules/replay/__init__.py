@@ -13,11 +13,11 @@ from datetime import datetime
 
 from ...core import notify, paths
 from ...core.hotkeys import CHOICES, DEFAULT, hotkeys, label
-from ...core.modules import Module
+from ..clips import fmt_secs
+from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
 
 log = logging.getLogger("katana.replay")
 
-DURATIONS = [15, 30, 60, 120]
 
 
 class Replay(Module):
@@ -85,7 +85,14 @@ class Replay(Module):
             text=True, encoding="utf-8", bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW)
         self._replies = queue.Queue()
         threading.Thread(target=self._reader, args=(self.proc,), name="replay-reader", daemon=True).start()
+        self._send_keep()
         self._send_mic()
+
+    def _send_keep(self) -> None:
+        try:
+            self._cmd(f"keep {self.secs + 2}")
+        except Exception:
+            log.debug("keep", exc_info=True)
 
     def _reader(self, proc: subprocess.Popen) -> None:
         for line in proc.stdout:
@@ -218,7 +225,7 @@ class Replay(Module):
         hk = label(self.combo)
         if self.last_file and time.time() - self.last_at < 120:
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
-        return f"Pronto · {hk} salva os últimos {self.secs} s", "ok"
+        return f"Pronto · {hk} salva os últimos {fmt_secs(self.secs)}", "ok"
 
     def live(self) -> dict | None:
         if not self.running:
@@ -236,11 +243,8 @@ class Replay(Module):
         except Exception:
             mics = []
         return [
-            {"key": "secs", "label": "Quanto tempo salvar", "type": "select", "value": str(self.secs),
-             "options": [{"value": str(s), "label": f"Últimos {s} s" if s < 60 else f"Últimos {s // 60} min"}
-                         for s in DURATIONS]},
-            {"key": "hotkey", "label": "Atalho", "type": "select", "value": self.combo,
-             "options": [{"value": k, "label": v} for k, v in CHOICES.items()]},
+            duration_field(self.secs, note="Fica na memória do PC: 1 min usa ~17 MB."),
+            hotkey_field(self.combo),
             {"key": "mic_volume", "label": "Volume da sua voz", "type": "range", "value": self._get("mic_volume", 100),
              "min": 0, "max": 150, "step": 10, "unit": "%"},
             {"key": "mic", "label": "Microfone", "type": "select", "value": self._get("mic", "") or (mics[0] if mics else ""),
@@ -253,19 +257,11 @@ class Replay(Module):
 
     def set_setting(self, key: str, value) -> None:
         if key == "secs":
-            v = int(value)
-            if v not in DURATIONS:
-                raise ValueError(value)
-            self.cfg["secs"] = v
+            self.cfg["secs"] = parse_secs(value)
+            if self.running:
+                self._send_keep()
         elif key == "hotkey":
-            if value not in CHOICES:
-                raise ValueError(value)
-            if self.running and value != self.combo:
-                new = hotkeys.register(value, self.save)   # se falhar, levanta e mantém o antigo
-                if self._hid is not None:
-                    hotkeys.unregister(self._hid)
-                self._hid = new
-            self.cfg["hotkey"] = value
+            _, self._hid = change_hotkey(self, value, self.save, self.combo, self._hid)
         elif key == "mic_volume":
             self.cfg["mic_volume"] = max(0, min(150, int(value)))
         elif key in ("with_mic", "beep"):
