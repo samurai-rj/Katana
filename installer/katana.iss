@@ -93,6 +93,8 @@ Name: "{userstartup}\Katana"; Filename: "{app}\Katana.exe"; Parameters: "--tray"
 
 [Run]
 Filename: "{app}\Katana.exe"; Description: "{cm:Run}"; Flags: nowait postinstall skipifsilent
+; atualização pelo próprio Katana (/KATANAUPDATE=show ou tray): abre de novo do jeito que estava
+Filename: "{app}\Katana.exe"; Parameters: "{code:RelaunchArgs}"; Flags: nowait; Check: IsKatanaUpdate
 
 [UninstallDelete]
 Type: files; Name: "{userstartup}\Katana.lnk"
@@ -123,8 +125,49 @@ begin
          or (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{#WV2}', 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
 end;
 
+const
+  SYNCHRONIZE = $00100000;
+
+function OpenProcess(Access: DWORD; Inherit: BOOL; Pid: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(H: THandle; Ms: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(H: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsKatanaUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:KATANAUPDATE|}') <> '';
+end;
+
+function RelaunchArgs(Param: String): String;
+begin
+  if ExpandConstant('{param:KATANAUPDATE|}') = 'tray' then
+    Result := '--tray --updated'
+  else
+    Result := '--updated';
+end;
+
+{ a atualização começa com o Katana ainda saindo: espera ele fechar (até 60 s) antes de copiar os arquivos }
+procedure WaitKatana;
+var
+  Pid: Integer;
+  H: THandle;
+begin
+  Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if Pid <= 0 then
+    Exit;
+  H := OpenProcess(SYNCHRONIZE, False, Pid);
+  if H <> 0 then
+  begin
+    WaitForSingleObject(H, 60000);
+    CloseHandle(H);
+  end;
+end;
+
 function InitializeSetup: Boolean;
 begin
+  WaitKatana;
   Result := True;
   if not HasWebView2 and not WizardSilent then
     Result := MsgBox(CustomMessage('NoWV2'), mbConfirmation, MB_YESNO) = IDYES;

@@ -32,8 +32,19 @@ def acquire() -> bool:
     return True
 
 
+def release() -> None:
+    """Solta o "estou aberto" (o instalador da atualização recusa instalar enquanto ele existe)."""
+    while _handles:
+        try:
+            win32api.CloseHandle(_handles.pop())
+        except Exception:
+            pass
+
+
 def on_show_request(callback: Callable[[], None]) -> None:
     """Chama callback sempre que outra instância pedir para mostrar a janela."""
+    if len(_handles) < 2:
+        return
     ev = _handles[1]
 
     def loop():

@@ -163,9 +163,32 @@ class Api:
     def quit(self) -> None:
         threading.Thread(target=self._app.quit, daemon=True).start()
 
+    # ---- atualização (procurar sozinho é opcional; instalar é sempre com clique)
+    def update_state(self) -> dict:
+        from .core import updater
+        return {**updater.state, "enabled": updater.enabled(), "auto": bool(self._app.config["update"]["auto"]),
+                "current": __version__}
+
+    def update_check(self) -> dict:
+        from .core import updater
+        if updater.enabled():
+            updater.check()
+            self._app.tray.refresh()
+        return self.update_state()
+
+    def update_auto(self, on: bool) -> dict:
+        self._app.config["update"]["auto"] = bool(on)
+        self._app.config.save()
+        return self.update_state()
+
+    def update_install(self) -> dict:
+        self._app.update_install()
+        return self.update_state()
+
 
 class App:
-    def __init__(self, tray_only: bool) -> None:
+    def __init__(self, tray_only: bool, updated: bool = False) -> None:
+        self.updated = updated
         self.config = Config()
         self.registry = Registry(self.config, ALL)
         self.tray = Tray(self)
@@ -205,7 +228,14 @@ class App:
             },
             "paths": {"data": str(paths.DATA)},
             "library": {"rev": self._lib_rev()},
+            "update": self._update_brief(),
         }
+
+    @staticmethod
+    def _update_brief() -> dict:
+        from .core import updater
+        s = updater.state
+        return {"status": s["status"], "version": s["version"], "pct": round(s["pct"])}
 
     @staticmethod
     def _lib_rev() -> int:
@@ -303,6 +333,27 @@ class App:
         self.tray.refresh()
         self.push()
 
+    # ------------------------------------------------------------ atualização
+    def update_found(self, ver: str) -> None:
+        self.tray.refresh()
+        self.tray.notify(f"Versão {ver} do Katana disponível. Abra o Katana e clique em Atualizar.")
+        self.push()
+
+    def update_install(self) -> None:
+        from .core import updater
+
+        def go():
+            try:
+                updater.install(self)
+            except Exception as e:  # noqa: BLE001
+                log.warning("atualização falhou: %s", e)
+                self.tray.notify(f"Não deu para atualizar: {updater.state['error'] or e}")
+                self.tray.refresh()
+                self.push()
+
+        if updater.state["status"] in ("available", "error") and updater._info:
+            threading.Thread(target=go, name="update-install", daemon=True).start()
+
     def quit(self) -> None:
         if self.quitting:
             return
@@ -350,6 +401,10 @@ class App:
     def _after_start(self) -> None:
         threading.Thread(target=self._live_loop, name="live", daemon=True).start()
         self.registry.start_saved()
+        from .core import updater
+        updater.start(self, lambda: bool(self.config["update"]["auto"]))
+        if self.updated:
+            self.tray.notify(f"Katana atualizado para a v{__version__}.")
 
     def run(self) -> None:
         single.on_show_request(self.show)
@@ -366,6 +421,6 @@ def main(argv: list[str] | None = None) -> int:
         log.info("já estava aberto; pedi para a outra instância aparecer")
         return 0
     log.info("Katana %s iniciando (%s)", __version__, "empacotado" if paths.FROZEN else "código-fonte")
-    App(tray_only="--tray" in argv).run()
+    App(tray_only="--tray" in argv, updated="--updated" in argv).run()
     log.info("encerrado")
     return 0

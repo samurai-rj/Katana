@@ -27,6 +27,13 @@
     <button data-page="about"><i data-icon="info"></i>Sobre</button>
   </nav>
 
+  <div id="upd" class="upd" hidden>
+    <b id="upd-title">Versão nova</b>
+    <small id="upd-sub">Novidades e correções</small>
+    <button class="btn small" id="upd-go">Atualizar</button>
+    <a href="#" id="upd-notes">O que mudou</a>
+  </div>
+
   <div class="side-foot">
     <button id="btn-hide" class="ghost">Esconder na bandeja</button>
     <button id="btn-quit" class="ghost danger">Sair do Katana</button>
@@ -75,6 +82,14 @@
         <div><b>Mostrar esta janela ao abrir</b><small>Quando você abre o Katana pelo atalho.</small></div>
         <span class="switch"><input type="checkbox" id="set-open"><i></i></span>
       </label>
+      <div class="row upd-row">
+        <div><b>Atualizações</b><small id="upd-status">O Katana procura versão nova no GitHub. Instalar é sempre com um
+          clique seu.</small></div>
+        <div class="upd-ctl">
+          <label class="upd-auto"><span class="switch"><input type="checkbox" id="upd-auto"><i></i></span>Procurar sozinho</label>
+          <button class="btn" id="upd-check">Procurar agora</button>
+        </div>
+      </div>
       <label class="row">
         <div><b>Compartilhar clipes por link</b><small>Mostra o botão "Link" nos clipes. Só sai do PC o clipe em que você
           clicar, e o link some sozinho no prazo abaixo.</small></div>

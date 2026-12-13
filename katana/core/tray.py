@@ -41,6 +41,10 @@ class Tray:
                 sub = [pystray.MenuItem(label, (lambda cb: lambda: cb())(cb), checked=lambda _, c=chk: c, radio=True)
                        for label, cb, chk in items]
                 yield pystray.MenuItem(getattr(m, "tray_label", m.name), pystray.Menu(*sub))
+        from . import updater
+        if updater.state["status"] in ("available", "downloading", "installing"):
+            yield pystray.Menu.SEPARATOR
+            yield pystray.MenuItem(f"Atualizar para a v{updater.state['version']}", lambda: self.app.update_install())
         yield pystray.Menu.SEPARATOR
         yield pystray.MenuItem("Iniciar com o Windows", lambda: self.app.set_startup(not startup.is_enabled()),
                                checked=lambda _: startup.is_enabled())

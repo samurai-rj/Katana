@@ -4,7 +4,7 @@
 
 ## ⬇️ Baixar
 
-Pegue o **`Katana-Setup-v0.5.2.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Para atualizar, é só rodar o instalador da versão nova.
+Pegue o **`Katana-Setup-v0.5.2.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Depois de instalado, o próprio Katana avisa quando sai versão nova: um clique em **Atualizar** baixa o instalador oficial daqui, confere o SHA-256, fecha, atualiza e abre de novo.
 
 Prefere sem instalar? Pegue o **`Katana-v0.5.2-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
 
@@ -223,6 +223,8 @@ tools/make_icon.py  gera o ícone
   - `tests\game_mode_test.py`: Modo Jogo com um jogo de mentira e dispositivos de som de mentira.
   - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
   - `tests\installer_test.py`: o instalador de verdade numa pasta de teste.
+  - `tests\update_test.py`: atualizador contra um GitHub de mentira (hash errado, arquivo adulterado, sem internet).
+  - `tests\update_e2e_test.py`: atualização de verdade numa pasta de teste (instala, acha versão nova, atualiza e reabre).
   - `tests\share_test.py`: cópia leve para o Discord com clipes de teste (imagem e bipes gerados).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).

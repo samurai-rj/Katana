@@ -1222,7 +1222,51 @@ function render(st) {
   $("#set-open").checked = st.app.open_on_start;
   $("#data-path").textContent = st.paths.data;
   if (st.library && LIB.loaded && st.library.rev !== LIB.rev && libOpen()) loadLibrary();   // clipe novo/apagado
+  if (st.update && (st.update.status !== UPD.status || st.update.version !== UPD.version)) loadUpdate();
 }
+
+// ------------------------------------------------------------ atualização
+let UPD = { status: "idle" };
+let updTimer = null;
+function fmtWhen(t) {
+  if (!t) return "";
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 1 ? "agora há pouco" : m < 60 ? `há ${m} min` : `há ${Math.round(m / 60)} h`;
+}
+function applyUpdate(u) {
+  UPD = u;
+  const box = $("#upd");
+  const busy = u.status === "downloading" || u.status === "installing";
+  box.hidden = !(u.status === "available" || busy || (u.status === "error" && u.version && u.url));
+  $("#upd-title").textContent = `Versão ${u.version} disponível`;
+  $("#upd-sub").textContent = u.status === "downloading" ? `Baixando ${Math.round(u.pct || 0)}%…`
+    : u.status === "installing" ? "Instalando… o Katana fecha e abre de novo sozinho"
+    : u.status === "error" ? `Não deu: ${u.error}` : `Você está na v${u.current || ""}`;
+  $("#upd-go").disabled = busy;
+  $("#upd-go").textContent = u.status === "error" ? "Tentar de novo" : busy ? "Aguarde…" : "Atualizar";
+  if ("auto" in u) $("#upd-auto").checked = u.auto;
+  const st = $("#upd-status");
+  if (!u.enabled) st.textContent = "Rodando do código-fonte: atualize pelo Git.";
+  else if (u.status === "checking") st.textContent = "Procurando…";
+  else if (u.status === "uptodate") st.textContent = `Você está na versão mais nova (v${u.current}) · conferido ${fmtWhen(u.checked)}.`;
+  else if (u.status === "available" || busy) st.textContent = `Versão ${u.version} disponível. Use o botão Atualizar na barra ao lado.`;
+  else if (u.status === "error") st.textContent = `Não deu para procurar: ${u.error}.`;
+  $("#upd-check").disabled = !u.enabled || busy || u.status === "checking";
+  if (busy && !updTimer) updTimer = setInterval(async () => applyUpdate(await api().update_state()), 500);
+  if (!busy && updTimer) { clearInterval(updTimer); updTimer = null; }
+}
+$("#upd-go").addEventListener("click", async () => {
+  if (!confirm(`Atualizar o Katana para a v${UPD.version}?\n\nEle baixa o instalador oficial do GitHub, confere o arquivo, fecha, instala e abre de novo sozinho. Suas configurações, replays e clipes ficam.`)) return;
+  applyUpdate(await api().update_install());
+  applyUpdate({ ...UPD, status: UPD.status === "available" ? "downloading" : UPD.status });
+});
+$("#upd-notes").addEventListener("click", (e) => { e.preventDefault(); if (UPD.url) api().open_url(UPD.url); });
+$("#upd-check").addEventListener("click", async () => {
+  applyUpdate({ ...UPD, status: "checking" });
+  applyUpdate(await api().update_check());
+});
+$("#upd-auto").addEventListener("change", async (e) => applyUpdate(await api().update_auto(e.target.checked)));
+async function loadUpdate() { try { applyUpdate(await api().update_state()); } catch (e) { /* ignora */ } }
 
 window.katana = { render, live };
 
@@ -1235,4 +1279,5 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("pywebviewready", async () => {
   if (await api().page_ready()) return location.reload();   // 1ª vez: liga o player dos clipes e recarrega
   render(await api().get_state());
+  loadUpdate();
 });

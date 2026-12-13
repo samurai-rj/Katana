@@ -17,6 +17,7 @@ DEFAULTS: dict = {
     "modules": {},               # id -> {"enabled": bool, ...configurações do módulo}
     # links de clipes (clips/cloud.py): ligado, prazo, aceite dos termos, número aleatório desta instalação
     # e os links criados (com a senha de apagar de cada um)
+    "update": {"auto": True},    # procurar versão nova sozinho (instalar é sempre com um clique seu)
     "share": {"enabled": True, "server": "https://katana-clips.katana-clips.workers.dev", "days": 7, "agreed": False,
               "install": "", "links": []},
 }
