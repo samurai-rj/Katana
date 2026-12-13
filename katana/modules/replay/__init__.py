@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import logging
 import os
-import queue
-import subprocess
-import sys
 import threading
 import time
 import winsound
 from datetime import datetime
 
-from ...core import notify, paths
+from ...core import audiohub, notify, paths
 from ...core.hotkeys import CHOICES, DEFAULT, hotkeys, label
 from ..clips import fmt_secs
 from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
@@ -30,14 +27,8 @@ class Replay(Module):
 
     def __init__(self, *a) -> None:
         super().__init__(*a)
-        self.proc: subprocess.Popen | None = None
-        self._replies: queue.Queue = queue.Queue()
-        self._cmd_lock = threading.Lock()
-        self._lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
-        self._lv_at = 0.0
+        self.hub: audiohub.Hub | None = None
         self._hid: int | None = None
-        self._stopping = False
-        self._watch: threading.Thread | None = None
         self.last_file = ""
         self.last_at = 0.0
         self.saving = False
@@ -76,102 +67,49 @@ class Replay(Module):
                 return hid
             raise
 
-    # ------------------------------------------------------------ processo auxiliar
-    def _spawn(self) -> None:
-        cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else \
-            [sys.executable, "-m", "katana", "--worker", "replay"]
-        self.proc = subprocess.Popen(
-            cmd, cwd=str(paths.ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, encoding="utf-8", bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW)
-        self._replies = queue.Queue()
-        threading.Thread(target=self._reader, args=(self.proc,), name="replay-reader", daemon=True).start()
-        self._send_keep()
-        self._send_mic()
+    # ------------------------------------------------------------ captura (dividida com os Clipes)
+    @property
+    def proc(self):
+        """O processo de captura que atende o Replay (o mesmo dos Clipes, se o mic for o mesmo)."""
+        return self.hub.proc if self.hub else None
+
+    def _join(self) -> None:
+        mic = self._get("mic", "") if self._get("with_mic", True) else None
+        self.hub = audiohub.pool.join(self.id, keep=self.secs + 2, mic=mic, games=False, notify=self.notify_changed)
 
     def _send_keep(self) -> None:
         try:
-            self._cmd(f"keep {self.secs + 2}")
+            self._join()
         except Exception:
             log.debug("keep", exc_info=True)
 
-    def _reader(self, proc: subprocess.Popen) -> None:
-        for line in proc.stdout:
-            line = line.strip()
-            if line.startswith("lv "):
-                try:
-                    b, p, m = (float(v) for v in line[3:].split())
-                    self._lv = {"buf": b, "pc": p, "mic": m}
-                    self._lv_at = time.monotonic()
-                except ValueError:
-                    pass
-            elif line.startswith(("log ", "discord ", "game ")):
-                if line.startswith("log "):
-                    log.warning("replay: %s", line[4:])
-            else:
-                self._replies.put(line)
-
-    def _cmd(self, text: str, timeout: float = 5.0) -> str:
-        with self._cmd_lock:
-            p = self.proc
-            if not p or p.poll() is not None:
-                raise RuntimeError("a captura não está rodando")
-            while not self._replies.empty():
-                self._replies.get_nowait()
-            p.stdin.write(text + "\n")
-            p.stdin.flush()
-            try:
-                return self._replies.get(timeout=timeout)
-            except queue.Empty:
-                raise RuntimeError("a captura não respondeu") from None
-
     def _send_mic(self) -> None:
-        name = "-" if not self._get("with_mic", True) else self._get("mic", "")
         try:
-            self._cmd(f"mic {name}")
+            self._join()
         except Exception:
             log.debug("mic", exc_info=True)
 
-    def _watchdog(self) -> None:
-        """Se a captura cair, abre de novo (a memória recomeça do zero)."""
-        while not self._stopping:
-            time.sleep(2)
-            if self._stopping:
-                break
-            if self.proc and self.proc.poll() is not None:
-                log.warning("captura do replay caiu (código %s); reabrindo", self.proc.returncode)
-                try:
-                    self._spawn()
-                except Exception:
-                    log.exception("não consegui reabrir a captura")
-                self.notify_changed()
+    def _cmd(self, text: str, timeout: float = 5.0) -> str:
+        if not self.hub:
+            raise RuntimeError("a captura não está rodando")
+        return self.hub.cmd(text, timeout)
 
     # ------------------------------------------------------------ ligar/desligar
     def start(self) -> None:
-        self._stopping = False
         self._hid = self._register()   # primeiro: se não tiver atalho livre, nem abre a captura
         try:
-            self._spawn()
+            self._join()
         except Exception:
             hotkeys.unregister(self._hid)
             self._hid = None
             raise
-        self._watch = threading.Thread(target=self._watchdog, name="replay-watch", daemon=True)
-        self._watch.start()
 
     def stop(self) -> None:
-        self._stopping = True
         if self._hid is not None:
             hotkeys.unregister(self._hid)
             self._hid = None
-        p, self.proc = self.proc, None
-        if p and p.poll() is None:
-            try:
-                p.stdin.write("quit\n")
-                p.stdin.flush()
-                p.wait(2)
-            except Exception:
-                p.kill()
-        self._lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+        audiohub.pool.leave(self.id)
+        self.hub = None
 
     # ------------------------------------------------------------ salvar
     def save(self) -> None:
@@ -231,10 +169,12 @@ class Replay(Module):
     def live(self) -> dict | None:
         if not self.running:
             return None
-        stale = time.monotonic() - self._lv_at > 1.0
-        return {"buf": 0.0 if stale else self._lv["buf"], "secs": self.secs,
-                "pc": -120.0 if stale else self._lv["pc"],
-                "mic": -120.0 if stale or not self._get("with_mic", True) else self._lv["mic"],
+        h = self.hub
+        stale = not h or time.monotonic() - h.lv_at > 1.0
+        lv = h.lv if h else {}
+        return {"buf": 0.0 if stale else min(lv["buf"], float(self.secs)), "secs": self.secs,
+                "pc": -120.0 if stale else lv["pc"],
+                "mic": -120.0 if stale or not self._get("with_mic", True) else lv["mic"],
                 "with_mic": bool(self._get("with_mic", True)), "saving": self.saving}
 
     def settings(self) -> list[dict]:

@@ -13,6 +13,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("katana.modules")
 
+# a janela do Katana está aberta? (módulos que só precisam de dados "ao vivo" para a tela olham isto)
+ui_visible = threading.Event()
+
 
 class Module:
     id: str = ""

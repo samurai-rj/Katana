@@ -13,7 +13,7 @@ import webview
 from . import APP_NAME, __version__
 from .core import logs, notify, paths, single, startup, webmem
 from .core.config import Config
-from .core.modules import CATEGORIES, Registry
+from .core.modules import CATEGORIES, Registry, ui_visible
 from .core.tray import Tray
 from .modules import ALL
 
@@ -137,6 +137,7 @@ class App:
         appcfg = self.config["app"]
         visible = appcfg["first_run"] or (not tray_only and appcfg["open_on_start"])
         self.visible = visible
+        (ui_visible.set if visible else ui_visible.clear)()
         self.window = webview.create_window(
             APP_NAME, url=str(paths.UI / "index.html"), js_api=Api(self),
             width=980, height=660, min_size=(800, 560), hidden=not visible,
@@ -238,12 +239,14 @@ class App:
             self.window.show()
             self.window.restore()
             self.visible = True
+            ui_visible.set()
             self.push()
         except Exception:
             log.debug("show falhou", exc_info=True)
 
     def hide(self) -> None:
         self.visible = False
+        ui_visible.clear()
         self.window.hide()
         webmem.set_idle(self.window, True)
         if not self._hint_shown:

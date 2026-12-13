@@ -117,12 +117,9 @@ class FpsOverlay(Module):
         st = fr.stats(pid)
         if st:
             return st
-        import psutil
-        try:
-            p = psutil.Process(pid)
-            family = {c.pid for c in p.children(recursive=True)} | {pp.pid for pp in p.parents()[:2]}
-        except Exception:  # noqa: BLE001
-            return None
+        from ...core import procloop
+        snap = procloop.snapshot()
+        family = procloop.children(pid, snap) | set(procloop.ancestors(pid, 2, snap))
         act = {k: v for k, v in fr.active().items() if k in family}
         return fr.stats(max(act, key=act.get)) if act else None
 

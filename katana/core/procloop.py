@@ -290,57 +290,123 @@ def foreground_game() -> tuple[int, str] | None:
 DISCORDS = {"discord.exe", "discordptb.exe", "discordcanary.exe"}
 
 
-def discord_root() -> int:
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+
+_k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+_k32.Process32FirstW.argtypes = [wintypes.HANDLE, POINTER(PROCESSENTRY32W)]
+_k32.Process32NextW.argtypes = [wintypes.HANDLE, POINTER(PROCESSENTRY32W)]
+
+
+def snapshot() -> dict[int, tuple[int, str]]:
+    """pid -> (pid do pai, nome) de TODOS os processos, numa chamada só do Windows (poucos ms). Perguntar
+    processo por processo (psutil) custava ~1 s de CPU a cada volta do vigia."""
+    h = _k32.CreateToolhelp32Snapshot(0x2, 0)                 # TH32CS_SNAPPROCESS
+    if not h or h == wintypes.HANDLE(-1).value:
+        return {}
+    out = {}
+    try:
+        e = PROCESSENTRY32W()
+        e.dwSize = ctypes.sizeof(e)
+        ok = _k32.Process32FirstW(h, byref(e))
+        while ok:
+            out[e.th32ProcessID] = (e.th32ParentProcessID, e.szExeFile)
+            ok = _k32.Process32NextW(h, byref(e))
+    finally:
+        _k32.CloseHandle(h)
+    return out
+
+
+def discord_root(snap: dict | None = None) -> int:
     """pid do Discord "principal" (o pai de todos os processos dele), ou 0 se não estiver aberto."""
-    import psutil
-    found = {}
-    for p in psutil.process_iter(["pid", "ppid", "name"]):
-        n = (p.info["name"] or "").lower()
-        if n in DISCORDS:
-            found[p.info["pid"]] = p.info["ppid"]
+    snap = snapshot() if snap is None else snap
+    found = {pid: ppid for pid, (ppid, name) in snap.items() if name.lower() in DISCORDS}
     roots = [pid for pid, ppid in found.items() if ppid not in found]
     return min(roots) if roots else 0
 
 
-def ancestors(pid: int, limit: int = 12) -> list[int]:
-    import psutil
+def ancestors(pid: int, limit: int = 12, snap: dict | None = None) -> list[int]:
+    snap = snapshot() if snap is None else snap
     out = []
-    try:
-        p = psutil.Process(pid)
-        for _ in range(limit):
-            p = p.parent()
-            if p is None:
-                break
-            out.append(p.pid)
-    except Exception:  # noqa: BLE001
-        pass
+    for _ in range(limit):
+        e = snap.get(pid)
+        if not e or not e[0] or e[0] == pid or e[0] in out:
+            break
+        pid = e[0]
+        if pid not in snap:                                    # pai já fechou (o número pode ter sido reusado)
+            break
+        out.append(pid)
+    return out
+
+
+def children(pid: int, snap: dict | None = None) -> set[int]:
+    """Todos os descendentes de pid."""
+    snap = snapshot() if snap is None else snap
+    kids: dict[int, list[int]] = {}
+    for p, (pp, _) in snap.items():
+        kids.setdefault(pp, []).append(p)
+    out, todo = set(), [pid]
+    while todo:
+        for k in kids.get(todo.pop(), []):
+            if k not in out and k != pid:
+                out.add(k)
+                todo.append(k)
     return out
 
 
 VIRTUAL = ("cable", "vb-audio", "voicemeeter", "voicemod", "virtual")
 
 
-def audio_pids() -> tuple[set[int], set[int]]:
-    """(programas tocando som em saídas de verdade, programas tocando em cabos virtuais).
+_outs: dict = {"t": 0.0, "list": []}       # saídas ativas (gerenciador de sessões, é virtual?), refeito a cada 20 s
 
-    O Windows entrega à captura por programa o som do programa em QUALQUER saída. Quem manda som para um cabo
-    virtual (StreamDeck, Microfone Limpo, Voicemeeter...) está mandando a SUA voz para o Discord: esses ficam
-    de fora, senão a sua voz entraria duas vezes no clipe."""
+
+def _outputs() -> list:
+    import time
     from comtypes import CLSCTX_ALL
-    from pycaw.pycaw import AudioUtilities, IAudioSessionControl2, IAudioSessionManager2
-    real, virt = set(), set()
+    from pycaw.pycaw import AudioUtilities, IAudioSessionManager2
+    if time.monotonic() - _outs["t"] < 20 and _outs["list"]:
+        return _outs["list"]
+    found = []
     col = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 1)      # saídas ativas
     for i in range(col.GetCount()):
         try:
             dev = col.Item(i)
             name = (AudioUtilities.CreateDevice(dev).FriendlyName or "").lower()
             mgr = dev.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
+            found.append((mgr, any(v in name for v in VIRTUAL)))
+        except Exception:  # noqa: BLE001
+            continue
+    _outs.update(t=time.monotonic(), list=found)
+    return found
+
+
+def audio_pids(playing_only: bool = False) -> tuple[set[int], set[int]]:
+    """(programas com som em saídas de verdade, programas com som em cabos virtuais).
+    playing_only: só quem está TOCANDO agora (sessão ativa), não quem só tem o som aberto e parado.
+
+    O Windows entrega à captura por programa o som do programa em QUALQUER saída. Quem manda som para um cabo
+    virtual (StreamDeck, Microfone Limpo, Voicemeeter...) está mandando a SUA voz para o Discord: esses ficam
+    de fora, senão a sua voz entraria duas vezes no clipe."""
+    from pycaw.pycaw import IAudioSessionControl2
+    real, virt = set(), set()
+    for mgr, is_virtual in _outputs():
+        try:
             se = mgr.GetSessionEnumerator()
             for j in range(se.GetCount()):
-                pid = se.GetSession(j).QueryInterface(IAudioSessionControl2).GetProcessId()
-                if pid:
-                    (virt if any(v in name for v in VIRTUAL) else real).add(int(pid))
+                ctl = se.GetSession(j).QueryInterface(IAudioSessionControl2)
+                pid = ctl.GetProcessId()
+                if not pid:
+                    continue
+                # cabo virtual conta mesmo parado: é a voz da pessoa, nunca entra em "outros"
+                if playing_only and not is_virtual and ctl.GetState() != 1:      # AudioSessionStateActive
+                    continue
+                (virt if is_virtual else real).add(int(pid))
         except Exception:  # noqa: BLE001
+            _outs["t"] = 0.0                                   # saída sumiu: refaz a lista na próxima
             continue
     return real, virt
 

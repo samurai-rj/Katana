@@ -133,14 +133,14 @@ class MixRing:
 
     def __init__(self, secs: float = 1) -> None:
         self.n = max(SR, int(SR * secs))
-        self.buf = np.zeros((self.n, 2), np.float32)
+        self.buf = np.zeros((self.n, 2), np.int16)   # 16 bits como os outros anéis: metade da memória
         self.head = 0                 # índice absoluto (amostras desde o início do relógio) já preparado
         self.lock = threading.Lock()
 
     def resize(self, secs: float) -> None:
         with self.lock:
             self.n = max(SR, int(SR * secs))
-            self.buf = np.zeros((self.n, 2), np.float32)
+            self.buf = np.zeros((self.n, 2), np.int16)
             self.head = 0
 
     def _prepare(self, end: int) -> None:
@@ -168,7 +168,8 @@ class MixRing:
                 return
             x = x[lo - start:]
             idx = np.arange(lo, end) % self.n
-            self.buf[idx] += x
+            acc = self.buf[idx].astype(np.int32) + np.round(np.clip(x, -1, 1) * 32767).astype(np.int32)
+            self.buf[idx] = np.clip(acc, -32768, 32767)
 
     def span(self, t0: float, t1: float) -> np.ndarray:
         a = int(round(t0 * SR))
@@ -178,7 +179,7 @@ class MixRing:
             j = a + np.arange(n)
             ok = (j < self.head) & (j >= self.head - self.n)
             if ok.any():
-                out[ok] = self.buf[j[ok] % self.n]
+                out[ok] = self.buf[j[ok] % self.n] / 32768.0
         return out
 
 
@@ -316,6 +317,7 @@ def _endpoint_loop(ring: "Ring", loopback: bool) -> None:
                 x, t_end = cap.read(100)
                 if x is not None:
                     ring.put(to_stereo(x) if loopback else x.mean(axis=1, keepdims=True), t_end)
+                    time.sleep(BATCH)
                 elif loopback and time.monotonic() - ring.last > 0.3:
                     ring.fill_gap()                        # nada tocando: o Windows não manda nada
                 if not loopback and mic_gen["v"] != gen:
@@ -331,6 +333,9 @@ def _endpoint_loop(ring: "Ring", loopback: bool) -> None:
             cap.close()
 
 
+BATCH = 0.04       # leitores dormem 40 ms entre leituras: pegam ~4 pacotes de 10 ms por vez (menos CPU)
+
+
 def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
     import comtypes
     comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
@@ -339,6 +344,7 @@ def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
             x, t_end = cap.read(100)
             if x is not None:
                 ring.put(x, t_end)
+                stop.wait(BATCH)
             elif time.monotonic() - ring.last > 0.3:
                 ring.fill_gap()
     except Exception as e:  # noqa: BLE001
@@ -450,6 +456,7 @@ def _mix_reader(cap, stop: threading.Event) -> None:
             x, t_end = cap.read(100)
             if x is not None:
                 others.add(x, t_end)
+                stop.wait(BATCH)
     except Exception:  # noqa: BLE001
         pass                                  # o programa fechou: só para esta captura
     finally:
@@ -487,7 +494,9 @@ def watch_apps() -> None:
     root = 0
     dstop: threading.Event | None = None
     caps: dict[int, threading.Event] = {}     # pid -> parar (um por programa em "outros")
+    seen: dict[int, float] = {}               # pid -> última vez que estava tocando
     me = {os.getpid(), os.getppid()}
+    KEEP_IDLE = 30.0                          # quem parou de tocar segue gravado 30 s (pausa curta não perde o começo)
 
     def end_discord() -> None:
         nonlocal dstop, root
@@ -518,7 +527,8 @@ def watch_apps() -> None:
                 others.resize(keep_secs["v"])
                 sep_spans.append([time.monotonic(), None])
                 del sep_spans[:-20]
-            new_root = pl.discord_root()
+            snap = pl.snapshot()                   # uma foto da lista de processos por volta (barato)
+            new_root = pl.discord_root(snap)
             if new_root != root or (dstop is not None and dstop.is_set()):
                 end_discord()
                 if new_root:
@@ -538,14 +548,21 @@ def watch_apps() -> None:
                     print("discord on", flush=True)
             # quem está tocando som agora (tirando jogo, Discord, o próprio Katana e quem toca em cabo virtual)
             gpid = game_state["pid"] if game_state["pid"] > 0 else 0
-            real, virt = pl.audio_pids()
+            real, virt = pl.audio_pids(playing_only=True)
+            now = time.monotonic()
+            for pid in real:
+                seen[pid] = now
+            for pid in [p for p, t in seen.items() if now - t > KEEP_IDLE or p not in snap]:
+                del seen[pid]
+            real = set(seen)                       # tocando agora ou há menos de 30 s
             skip = {p for p in (root, gpid) if p} | me | virt
             # nem os "pais" do jogo/Discord (gravar o pai levaria o filho junto)
-            blocked = skip | set(pl.ancestors(gpid) if gpid else []) | set(pl.ancestors(root) if root else [])
+            blocked = (skip | set(pl.ancestors(gpid, snap=snap) if gpid else [])
+                       | set(pl.ancestors(root, snap=snap) if root else []))
             pids = real - blocked
             want = set()
             for pid in pids:
-                anc = set(pl.ancestors(pid))
+                anc = set(pl.ancestors(pid, snap=snap))
                 if anc & skip or anc & pids:       # filho de quem já é gravado (ou do jogo/Discord): pula
                     continue
                 want.add(pid)

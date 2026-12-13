@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import logging
 import os
-import queue
-import subprocess
-import sys
 import threading
 import time
 import winsound
 from datetime import datetime
 
-from ...core import notify, paths
+from ...core import audiohub, notify, paths
 from ...core.hotkeys import CHOICES, hotkeys, label
 from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
 from .recorder import VideoRing, build_clip
@@ -31,78 +28,17 @@ def fmt_secs(s: int) -> str:
     return f"{m} min" + (f" {s} s" if s else "")
 
 
-class AudioWorker:
-    """O mesmo processo do Replay de Áudio (som do PC + mic na memória), só que pedindo faixas por horário."""
-
-    def __init__(self) -> None:
-        self.proc: subprocess.Popen | None = None
-        self.replies: queue.Queue = queue.Queue()
-        self.lock = threading.Lock()
-        self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
-        self.game = ""
-        self.lv_at = 0.0
-        self.game = ""
-        self.discord = False
-
-    def spawn(self) -> None:
-        cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else \
-            [sys.executable, "-m", "katana", "--worker", "replay"]
-        self.proc = subprocess.Popen(cmd, cwd=str(paths.ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
-                                     creationflags=subprocess.CREATE_NO_WINDOW)
-        self.replies = queue.Queue()
-        threading.Thread(target=self._reader, args=(self.proc, self.replies), name="clips-audio", daemon=True).start()
-
-    def _reader(self, proc, replies) -> None:
-        for line in proc.stdout:
-            line = line.strip()
-            if line.startswith("lv "):
-                try:
-                    b, p, m = (float(v) for v in line[3:].split())
-                    self.lv, self.lv_at = {"buf": b, "pc": p, "mic": m}, time.monotonic()
-                except ValueError:
-                    pass
-            elif line.startswith("game "):
-                g = line[5:].strip()
-                self.game = "" if g == "-" else g
-                log.info("som do jogo: %s", self.game or "nenhum jogo em tela cheia")
-            elif line.startswith("discord "):
-                self.discord = line.endswith("on")
-                log.info("Discord %s", "separado em faixa própria" if self.discord else "fechado")
-            elif line.startswith("log "):
-                log.warning("áudio dos clipes: %s", line[4:])
-            else:
-                replies.put(line)
-
-    @property
-    def alive(self) -> bool:
-        return bool(self.proc and self.proc.poll() is None)
+class _NoAudio:
+    """Enquanto os Clipes estão desligados (nada de captura)."""
+    proc = None
+    alive = False
+    lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
+    lv_at = 0.0
+    game = ""
+    discord = False
 
     def cmd(self, text: str, timeout: float = 10.0) -> str:
-        with self.lock:
-            if not self.alive:
-                raise RuntimeError("a captura de som não está rodando")
-            while not self.replies.empty():
-                self.replies.get_nowait()
-            self.proc.stdin.write(text + "\n")
-            self.proc.stdin.flush()
-            try:
-                return self.replies.get(timeout=timeout)
-            except queue.Empty:
-                raise RuntimeError("a captura de som não respondeu") from None
-
-    def stop(self) -> None:
-        p, self.proc = self.proc, None
-        if p and p.poll() is None:
-            try:
-                p.stdin.write("quit\n")
-                p.stdin.flush()
-                p.wait(2)
-            except Exception:
-                p.kill()
-        self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
-        self.game = ""
-        self.discord = False
+        raise RuntimeError("a captura de som não está rodando")
 
 
 class Clips(Module):
@@ -119,7 +55,7 @@ class Clips(Module):
     def __init__(self, *a) -> None:
         super().__init__(*a)
         self.video = VideoRing()
-        self.audio = AudioWorker()
+        self.audio: audiohub.Hub | _NoAudio = _NoAudio()   # captura de som (dividida com o Replay)
         self._hid: int | None = None
         self._stopping = False
         self.saving = False
@@ -160,28 +96,26 @@ class Clips(Module):
                 return hid
             raise
 
-    def _setup_audio(self) -> None:
-        self._send_keep()
-        self._send_mic()
-        try:
-            self.audio.cmd("games 1")
-        except Exception:
-            log.debug("games", exc_info=True)
+    def _join(self) -> None:
+        mic = self._get("mic", "") if self._get("with_mic", True) else None
+        self.audio = audiohub.pool.join(self.id, keep=self.secs + 4, mic=mic, games=True,
+                                        notify=self.notify_changed)
 
     def _send_keep(self) -> None:
         """A gravação guarda um pouco mais do que o tempo do clipe (o atalho pode chegar no meio de um pedaço)."""
         self.video.set_keep(self.secs + 2)
-        try:
-            self.audio.cmd(f"keep {self.secs + 4}")
-        except Exception:
-            log.debug("keep", exc_info=True)
+        if self.running or not isinstance(self.audio, _NoAudio):
+            try:
+                self._join()
+            except Exception:
+                log.debug("keep", exc_info=True)
 
     def _send_mic(self) -> None:
-        name = "-" if not self._get("with_mic", True) else self._get("mic", "")
-        try:
-            self.audio.cmd(f"mic {name}")
-        except Exception:
-            log.debug("mic", exc_info=True)
+        if self.running or not isinstance(self.audio, _NoAudio):
+            try:
+                self._join()
+            except Exception:
+                log.debug("mic", exc_info=True)
 
     def _start_video(self, keep_old: bool = False) -> None:
         with self._vlock:
@@ -199,11 +133,12 @@ class Clips(Module):
         self._hid = self._register()
         try:
             self._start_video()
-            self.audio.spawn()
-            self._setup_audio()
+            self.video.set_keep(self.secs + 2)
+            self._join()
         except Exception:
             self.video.stop()
-            self.audio.stop()
+            audiohub.pool.leave(self.id)
+            self.audio = _NoAudio()
             hotkeys.unregister(self._hid)
             self._hid = None
             raise
@@ -216,7 +151,8 @@ class Clips(Module):
             self._hid = None
         with self._vlock:
             self.video.stop()
-        self.audio.stop()
+        audiohub.pool.leave(self.id)
+        self.audio = _NoAudio()
 
     def _watchdog(self) -> None:
         """Se a gravação cair, abre de novo na hora, SEM perder o que já estava gravado (o Windows derruba a
@@ -247,14 +183,6 @@ class Clips(Module):
             elif self.video.run_secs > 10 and fails:
                 log.info("gravação dos clipes voltou (%d tentativa(s))", fails)
                 fails = 0
-            if not self.audio.alive and not self._stopping:
-                log.warning("captura de som dos clipes caiu; reabrindo")
-                try:
-                    self.audio.spawn()
-                    self._setup_audio()
-                except Exception:
-                    log.exception("não reabriu o som dos clipes")
-                time.sleep(1)
 
     # ------------------------------------------------------------ salvar
     def save(self) -> None:

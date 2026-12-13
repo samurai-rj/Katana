@@ -11,7 +11,7 @@ import uuid
 
 from ...core import notify, paths
 from ...core.hotkeys import hotkeys
-from ...core.modules import Module
+from ...core.modules import Module, ui_visible
 
 log = logging.getLogger("katana.profiles")
 MAX_PROFILES = 9
@@ -239,9 +239,12 @@ class AudioProfiles(Module):
         self.dev.close()
 
     def _watch(self) -> None:
-        """Acompanha mudanças feitas fora do Katana (ex.: trocou o fone pelo Windows)."""
+        """Acompanha mudanças feitas fora do Katana (ex.: trocou o fone pelo Windows): a cada 8 s com a janela
+        aberta; com o Katana só na bandeja, a cada 5 min, e o processo auxiliar (~75 MB) fecha sozinho no meio."""
         last = None
         while not self._stop.wait(8):
+            if not ui_visible.is_set() and time.monotonic() - self.state_at < 300:
+                continue
             self.refresh()
             act = self.active()
             now = act and act["id"]
