@@ -788,6 +788,7 @@ function clipCard(c) {
     <div class="acts">
       <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
       <button class="btn small share" data-act="share" title="Manda uma cópia leve para o servidor de links e copia o link">Link</button>
+      <button class="btn icon unshare" data-act="unshare" hidden title="Apagar o link: o vídeo sai da internet e o link para de funcionar">✕</button>
       <button class="btn small discord" data-act="discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Discord</button>
       <span class="ed-sp"></span>
       <button class="btn icon" data-act="rename" title="Renomear">✎</button>
@@ -805,7 +806,7 @@ function clipCard(c) {
     s.textContent = t;
     tr.appendChild(s);
   }
-  if (!SHARE.on) $("[data-act=share]", el).remove();
+  if (!SHARE.on) { $("[data-act=share]", el).remove(); $("[data-act=unshare]", el).remove(); }
   else shareLabel(c, $("[data-act=share]", el));
   const th = $(".thumb", el);
   const key = c.name + "|" + c.size + "|" + c.mtime;
@@ -840,6 +841,7 @@ $("#lib-grid").addEventListener("click", async (e) => {
   if (act === "edit") return openEditor(c);
   if (act === "discord") return copyForDiscord(c, b);
   if (act === "share") return shareClip(c, b);
+  if (act === "unshare") return unshareClip(c, b);
   let arg = null;
   if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
   if (act === "rename") {
@@ -883,6 +885,7 @@ $("#player").addEventListener("click", (e) => { if (e.target.id === "player") cl
 $("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
 $("#player-discord").addEventListener("click", (e) => { if (playing) copyForDiscord(playing, e.currentTarget); });
 $("#player-share").addEventListener("click", (e) => { if (playing) shareClip(playing, e.currentTarget); });
+$("#player-unshare").addEventListener("click", (e) => { if (playing) unshareClip(playing, e.currentTarget); });
 
 // ------------------------------------------------------------ links (servidor em Configurações)
 let SHARE = { on: false, terms: "", days: 7, agreed: false };
@@ -896,6 +899,32 @@ function shareLabel(c, btn) {
   btn.textContent = c.link ? "Copiar link" : player ? "Compartilhar link" : "Link";
   btn.classList.toggle("has", !!c.link);
   btn.title = c.link ? `Já está no ar: ${c.link}` : "Manda uma cópia leve para o servidor de links e copia o link";
+  const del = player ? $("#player-unshare") : btn.parentElement && $("[data-act=unshare]", btn.parentElement);
+  if (del) del.hidden = !c.link;
+}
+function relabelShare(c) {
+  for (const x of LIB.list) if (x.name === c.name) x.link = c.link;
+  if (playing && playing.name === c.name) { playing.link = c.link; shareLabel(playing, $("#player-share")); }
+  $$(".clip").forEach((el) => {
+    const s = $("[data-act=share]", el);
+    const x = LIB.list.find((y) => y.name === el.dataset.name);
+    if (s && x) shareLabel(x, s);
+  });
+}
+async function unshareClip(c, btn) {
+  if (!c.link) return;
+  if (!confirm(`Apagar o link de "${c.title}"?\n\nO vídeo sai da internet agora e quem abrir o link vai ver "não encontrado". O clipe no seu PC continua.`)) return;
+  btn.disabled = true;
+  try {
+    await api().clip_unshare(c.name);
+    c.link = null;
+    relabelShare(c);
+    toast("Link apagado. O vídeo não está mais na internet");
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    btn.disabled = false;
+  }
 }
 function applyShare(s) {
   const before = SHARE.on;
@@ -957,11 +986,7 @@ async function shareClip(c, btn) {
     clearInterval(timer);
     btn.disabled = false;
     shareBusy = false;
-    // o mesmo clipe pode estar no card e no player: os dois viram "Copiar link"
-    for (const x of LIB.list) if (x.name === c.name) x.link = c.link;
-    if (playing && playing.name === c.name) { playing.link = c.link; shareLabel(playing, $("#player-share")); }
-    $$(".clip").forEach((el) => { const s = $("[data-act=share]", el); const x = LIB.list.find((y) => y.name === el.dataset.name);
-      if (s && x) shareLabel(x, s); });
+    relabelShare(c);    // o mesmo clipe pode estar no card e no player: os dois viram "Copiar link"
   }
 }
 function fmtLeft(t) {

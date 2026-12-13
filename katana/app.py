@@ -151,6 +151,11 @@ class Api:
         self._app.config.save()
         return self.share_info()
 
+    def clip_unshare(self, name: str) -> bool:
+        from .modules.clips import cloud
+        cloud.unshare(self._app.config, name)
+        return True
+
     def clip_share(self, name: str) -> dict:
         from .modules.clips import cloud
         r = cloud.share_clip(self._app.config, name)

@@ -193,6 +193,14 @@ def share_clip(config: Config, name: str) -> dict:
         progress["busy"] = False
 
 
+def unshare(config: Config, name: str) -> None:
+    """Apaga o link deste clipe: o vídeo sai do servidor e o link para de funcionar. O clipe no PC fica."""
+    rec = live(config, clip_key(library._clip(name)))
+    if not rec:
+        raise ValueError("Esse clipe não tem link no ar")
+    delete_link(config, rec["id"])
+
+
 def delete_link(config: Config, lid: str) -> None:
     s = cfg(config)
     rec = next((x for x in s["links"] if x["id"] == lid), None)
