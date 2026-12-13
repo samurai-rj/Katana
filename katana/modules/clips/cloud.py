@@ -22,7 +22,7 @@ from ...core.config import Config
 from . import library, share
 
 log = logging.getLogger("katana.clips")
-DAYS = (1, 3, 7)
+DAYS = (1, 3, 7, 15)
 DEFAULT_SERVER = "https://katana-clips.katana-clips.workers.dev"
 CHUNK = 256 * 1024
 UA = "Katana"
