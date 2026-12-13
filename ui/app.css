@@ -66,10 +66,10 @@ header h1 { margin: 0 0 4px; font-size: 26px; font-weight: 650; letter-spacing: 
 header p { margin: 0 0 26px; color: var(--dim); }
 
 /* ------------------------------------------------------------ módulos */
-.mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
 .mod {
   display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 14px;
-  background: var(--panel); border: 1px solid var(--line); position: relative; min-height: 190px;
+  background: var(--panel); border: 1px solid var(--line); position: relative;
   transition: border-color .2s, box-shadow .2s;
 }
 .mod.running { border-color: #2d4a39; box-shadow: 0 0 0 1px #2d4a39 inset, 0 10px 30px -18px #3ddc8466; }
@@ -84,7 +84,7 @@ header p { margin: 0 0 26px; color: var(--dim); }
 .mod-ico svg { width: 20px; height: 20px; }
 .mod-head h3 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
 .mod p { margin: 0; color: var(--dim); font-size: 13px; }
-.mod-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--dim); }
+.mod-foot { display: flex; min-width: 0; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--dim); }
 .led { width: 8px; height: 8px; border-radius: 50%; background: var(--dim2); flex: none; }
 .led.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .led.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
@@ -94,7 +94,21 @@ header p { margin: 0 0 26px; color: var(--dim); }
   font: 600 10px var(--mono); letter-spacing: .12em; padding: 3px 8px; border-radius: 99px;
   border: 1px solid var(--line); color: var(--dim);
 }
-.mod.wide { grid-column: 1 / -1; }
+/* recolhido: só nome + status; aberto: largura toda com tudo */
+.mod { padding: 14px 16px; gap: 10px; transition: border-color .15s, background .15s; }
+.mod-head { cursor: pointer; }
+.mod:not(.open):hover { border-color: #353a42; background: #181a1e; }
+.mod-body { display: none; flex-direction: column; gap: 12px; }
+.mod.open { grid-column: 1 / -1; padding: 18px; gap: 12px; }
+.mod.open .mod-body { display: flex; }
+.mod:not(.open) .mod-foot { cursor: pointer; }
+.mod:not(.open) .mod-foot .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-more { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px;
+  border: 1px solid var(--line); background: none; color: var(--dim); padding: 0; }
+.mod-more:hover { color: var(--text); border-color: #3a3f47; }
+.mod-more svg { width: 16px; height: 16px; transition: transform .15s; }
+.mod.open .mod-more svg { transform: rotate(180deg); }
+.mod.open .mod-more { color: var(--text); }
 
 /* campos de configuração */
 .mod-sets {
@@ -366,3 +380,4 @@ input[type=range]::-webkit-slider-thumb {
 .cl-nlist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .cl-not { font-size: 12px; color: var(--dim); }
 .cl-not b { color: var(--text); font-weight: 600; margin-right: 6px; }
+.mod-foot .st { min-width: 0; }

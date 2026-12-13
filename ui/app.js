@@ -44,6 +44,24 @@ function toast(msg) {
 // ------------------------------------------------------------ módulos
 const cards = new Map();
 
+// um cartão aberto por vez (os outros ficam recolhidos, só nome + status); vale enquanto o Katana está aberto
+// (a janela roda em modo privado: ao abrir de novo, tudo começa recolhido)
+let openId = null;
+try { openId = localStorage.getItem("katana.open") || null; } catch (e) { /* sem armazenamento */ }
+
+function setOpen(id, scroll = true) {
+  openId = id;
+  try { id ? localStorage.setItem("katana.open", id) : localStorage.removeItem("katana.open"); } catch (e) { /* ok */ }
+  for (const [mid, c] of cards) {
+    const on = mid === id;
+    c.el.classList.toggle("open", on);
+    $(".mod-more", c.el).setAttribute("aria-expanded", on);
+    $(".mod-more", c.el).title = on ? "Esconder opções" : "Mostrar opções";
+  }
+  const c = id && cards.get(id);
+  if (c && scroll) requestAnimationFrame(() => c.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+}
+
 function makeCard(m) {
   const el = document.createElement("article");
   el.className = "mod";
@@ -53,15 +71,25 @@ function makeCard(m) {
       <h3></h3>
       <span class="chip" hidden>EM BREVE</span>
       <span class="switch"><input type="checkbox" aria-label="Ligar"><i></i></span>
+      <button class="mod-more" type="button" aria-expanded="false" title="Mostrar opções">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
     </div>
-    <p></p>
-    <div class="live" hidden></div>
-    <div class="mod-sets" hidden></div>
-    <div class="hint" hidden></div>
-    <div class="mod-foot"><span class="led"></span><span class="st"></span></div>`;
+    <div class="mod-foot"><span class="led"></span><span class="st"></span></div>
+    <div class="mod-body">
+      <p></p>
+      <div class="live" hidden></div>
+      <div class="mod-sets" hidden></div>
+      <div class="hint" hidden></div>
+    </div>`;
   $(".mod-ico i", el).innerHTML = ICONS[m.icon] || ICONS.grid;
   $("h3", el).textContent = m.name;
   $("p", el).textContent = m.desc;
+  // clicar no cartão (fora do liga/desliga) abre/fecha as opções
+  $(".mod-head", el).addEventListener("click", (e) => {
+    if (e.target.closest(".switch")) return;
+    setOpen(openId === m.id ? null : m.id);
+  });
+  $(".mod-foot", el).addEventListener("click", () => { if (openId !== m.id) setOpen(m.id); });
   const sw = $(".switch input", el);
   sw.addEventListener("change", async () => {
     sw.disabled = true;
@@ -515,6 +543,7 @@ function renderModules(list, cats) {
       c = { el: makeCard(m) };
       cards.set(m.id, c);
       catBox(cats, m.category || "other").appendChild(c.el);
+      if (openId === m.id) setOpen(m.id, false);
     }
     c.ready = m.ready;
     const el = c.el;
@@ -540,7 +569,7 @@ function renderModules(list, cats) {
       lv.innerHTML = "";
       delete lv.dataset.ready;
     }
-    el.classList.toggle("wide", m.ready && (m.settings || []).length > 2);
+    $(".st", el).title = st.textContent;
   }
   for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
   $$("#mods .cat").forEach((s) => (s.hidden = !$(".mod", s)));

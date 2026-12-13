@@ -92,6 +92,14 @@ def driver(app: kapp.App) -> None:
         ico = js(app, "[...document.querySelectorAll('.mod')].some(m => m.querySelector('h3').textContent === 'Overlay de FPS' "
                      "&& m.querySelector('.mod-ico').innerHTML.includes('M12 16.5l4-5'))")
         check("Overlay de FPS com ícone próprio", ico, ico)
+        acc = js(app, "(() => { const c = n => [...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === n);"
+                      "const o = () => [...document.querySelectorAll('.mod.open')].map(e => e.querySelector('h3').textContent).join('|');"
+                      "const r = [o()]; c('Clipes').querySelector('.mod-more').click(); r.push(o());"
+                      "c('Replay de Áudio').querySelector('h3').click(); r.push(o());"
+                      "c('Replay de Áudio').querySelector('.mod-more').click(); r.push(o());"
+                      "r.push(getComputedStyle(c('Clipes').querySelector('.mod-body')).display === 'none' ? 'esc' : 'vis');"
+                      "return r.join(','); })()")
+        check("cartões começam recolhidos e abrem um por vez", acc == ",Clipes,Replay de Áudio,,esc", acc)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 
