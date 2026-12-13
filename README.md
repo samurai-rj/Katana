@@ -4,7 +4,7 @@
 
 ## ⬇️ Baixar
 
-Pegue o **`Katana-v0.3.1-windows.zip`** na página de [Releases](https://github.com/samurai-rj/Katana/releases), extraia a pasta e abra **`Katana.exe`**. Não precisa instalar Python nem nada.
+Pegue o **`Katana-v0.3.2-windows.zip`** na página de [Releases](https://github.com/samurai-rj/Katana/releases), extraia a pasta e abra **`Katana.exe`**. Não precisa instalar Python nem nada.
 
 > Se o Windows mostrar "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**. Acontece com todo programa novo sem certificado pago; o código está todo aqui e o SHA-256 de cada arquivo está no Release.
 
