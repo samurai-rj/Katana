@@ -161,23 +161,69 @@
     </section>
   </main>
 
-  <!-- CLIPE ABERTO -->
+  <!-- CLIPE ABERTO: ver e editar na mesma tela -->
   <div id="player" class="player" hidden>
     <div class="pl-stage">
       <div class="pl-top">
         <button class="btn small" id="player-close" title="Voltar (Esc)">← Voltar</button>
-        <span id="player-info"></span>
-      </div>
-      <div class="pl-video"><video id="player-video" controls></video></div>
-    </div>
-    <aside class="pl-side">
-      <div class="pl-title">
         <b id="player-title"></b>
-        <button class="btn icon" id="player-rename" title="Renomear">✎</button>
+        <span id="player-info"></span>
+        <span class="sp"></span>
+        <button class="btn icon" id="pl-prev" title="Clipe anterior">‹</button>
+        <button class="btn icon" id="pl-next" title="Próximo clipe">›</button>
       </div>
-      <small id="player-when"></small>
+      <div class="pl-video" id="pl-video">
+        <video id="player-video" preload="auto"></video><audio id="ed-audio" preload="auto"></audio>
+        <button class="pl-big" id="pl-big" title="Tocar (espaço)" hidden></button>
+      </div>
+      <div class="pl-ctl">
+        <span class="ed-time" id="ed-time">0:00.0</span>
+        <span class="sp"></span>
+        <button class="btn icon" id="ed-back" title="Voltar 5 s (←)">−5</button>
+        <button class="btn ed-play" id="ed-play" title="Tocar / pausar (espaço)"></button>
+        <button class="btn icon" id="ed-fwd" title="Avançar 5 s (→)">+5</button>
+        <span class="sp"></span>
+        <button class="btn icon" id="ed-mute" title="Som (M)"></button>
+        <input type="range" id="ed-vol" min="0" max="1" step="0.05" value="1" title="Volume">
+        <span class="pl-zoom">
+          <button class="btn icon" id="ed-zout" title="Diminuir zoom da linha do tempo">−</button>
+          <button class="btn icon" id="ed-zin" title="Aumentar zoom da linha do tempo">+</button>
+        </span>
+      </div>
+      <div class="pl-tlwrap" id="ed-scroll">
+        <div class="pl-tlin" id="ed-tlin">
+          <div class="ed-ruler" id="ed-ruler"></div>
+          <div class="ed-tl" id="ed-tl">
+            <div class="ed-strip" id="ed-strip"></div>
+            <div class="ed-dim l" id="ed-dim-l"></div><div class="ed-dim r" id="ed-dim-r"></div>
+            <div class="ed-sel" id="ed-sel"><i class="h l" data-h="in" title="Arraste para escolher o começo"></i><i class="h r" data-h="out" title="Arraste para escolher o fim"></i></div>
+            <div class="ed-head" id="ed-head"><i></i></div>
+          </div>
+        </div>
+      </div>
+      <div class="pl-cut">
+        <span class="ed-range" id="ed-range"></span>
+        <span class="sp"></span>
+        <button class="btn small" id="ed-set-in" title="O trecho começa no ponto atual (I)">⟦ Começo aqui</button>
+        <button class="btn small" id="ed-set-out" title="O trecho termina no ponto atual (O)">Fim aqui ⟧</button>
+        <button class="btn small" id="ed-reset" title="Volta para o clipe inteiro" hidden>Clipe inteiro</button>
+      </div>
+    </div>
 
-      <div class="pl-box" id="pl-share-box">
+    <aside class="pl-side">
+      <div class="pl-sec">
+        <label class="pl-lbl" for="player-name">Título do clipe</label>
+        <input id="player-name" type="text" maxlength="120" spellcheck="false" title="Enter para renomear">
+        <small id="player-when"></small>
+      </div>
+
+      <div class="pl-sec" id="pl-tracks-box">
+        <div class="pl-lbl">Faixas de som</div>
+        <div id="ed-tracks" class="ed-tracks"></div>
+        <small class="ed-note" id="ed-note"></small>
+      </div>
+
+      <div class="pl-sec" id="pl-share-box">
         <div class="pl-lbl">Compartilhar por link</div>
         <div class="pl-link" id="pl-link" hidden><code id="pl-url"></code></div>
         <small id="pl-left"></small>
@@ -185,68 +231,31 @@
         <button class="btn small ghost-del" id="player-unshare" hidden title="O vídeo sai da internet e o link para de funcionar">Apagar link</button>
       </div>
 
-      <div class="pl-box">
+      <div class="pl-sec">
         <div class="pl-lbl">Mandar o arquivo</div>
         <button class="btn discord wide" id="player-discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Copiar para o Discord</button>
         <small>Depois é só Ctrl+V na conversa.</small>
       </div>
 
-      <div class="pl-box">
-        <div class="pl-lbl">Editar</div>
-        <button class="btn wide" id="player-edit">✂ Cortar e escolher o som</button>
-      </div>
-
       <span class="sp"></span>
+      <div class="pl-edit" id="pl-edit" hidden>
+        <div class="pl-lbl">Clipe editado</div>
+        <input id="ed-title" type="text" maxlength="120" spellcheck="false" title="Nome do clipe novo">
+        <small>O original não muda: sai um clipe novo na mesma pasta.</small>
+        <div class="ed-prog" id="ed-prog" hidden><i></i></div>
+      </div>
       <div class="pl-foot">
-        <button class="btn small" id="player-reveal">Mostrar na pasta</button>
-        <button class="btn small" id="player-ext" title="Abrir no player do Windows">Abrir fora</button>
+        <button class="btn small ghost-del" id="player-delete" title="Vai para a Lixeira">🗑 Lixo</button>
+        <button class="btn icon" id="player-reveal" title="Mostrar na pasta"></button>
+        <button class="btn icon" id="player-ext" title="Abrir no player do Windows"></button>
         <span class="sp"></span>
-        <button class="btn small ghost-del" id="player-delete" title="Vai para a Lixeira">Excluir</button>
+        <button class="btn primary" id="ed-export" hidden>Salvar clipe editado</button>
       </div>
     </aside>
   </div>
 </div>
 
 <div id="scrim" hidden></div>
-
-<div id="editor" class="editor" hidden>
-  <div class="ed-box">
-    <div class="ed-top">
-      <span class="ed-label">EDITAR</span>
-      <input id="ed-title" type="text" maxlength="120" spellcheck="false" title="Nome do clipe novo">
-      <button class="btn icon" id="ed-close" title="Fechar (Esc)">✕</button>
-    </div>
-    <div class="ed-main">
-      <div class="ed-left">
-        <div class="ed-video"><video id="ed-video" preload="auto"></video><audio id="ed-audio" preload="auto"></audio></div>
-        <div class="ed-ctl">
-          <button class="btn ed-play" id="ed-play" title="Tocar / pausar (espaço)"></button>
-          <span class="ed-time" id="ed-time">0:00.0</span>
-          <span class="ed-sp"></span>
-          <button class="btn small" id="ed-set-in" title="Começo do trecho no ponto atual (I)">⟦ Começo aqui</button>
-          <button class="btn small" id="ed-set-out" title="Fim do trecho no ponto atual (O)">Fim aqui ⟧</button>
-        </div>
-        <div class="ed-tl" id="ed-tl">
-          <div class="ed-strip" id="ed-strip"></div>
-          <div class="ed-dim l" id="ed-dim-l"></div><div class="ed-dim r" id="ed-dim-r"></div>
-          <div class="ed-sel" id="ed-sel"><i class="h l" data-h="in"></i><i class="h r" data-h="out"></i></div>
-          <div class="ed-head" id="ed-head"></div>
-        </div>
-        <div class="ed-range" id="ed-range"></div>
-      </div>
-      <div class="ed-right">
-        <h4>Faixas de som</h4>
-        <div id="ed-tracks" class="ed-tracks"></div>
-        <p class="ed-note" id="ed-note"></p>
-      </div>
-    </div>
-    <div class="ed-foot">
-      <span class="ed-hint">O original não muda: sai um clipe novo na mesma pasta.</span>
-      <div class="ed-prog" id="ed-prog" hidden><i></i></div>
-      <button class="btn primary" id="ed-export">Salvar clipe editado</button>
-    </div>
-  </div>
-</div>
 
 <div id="toast" hidden><span id="toast-msg"></span><button class="btn small" id="toast-act" hidden></button></div>
 <script src="app.js"></script>

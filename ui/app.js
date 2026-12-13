@@ -856,7 +856,7 @@ function clipCard(c) {
   else
     api().clip_thumb(c.name).then((u) => {
       LIB.thumbs.set(key, u);
-      th.style.backgroundImage = `url(${u})`;
+      th.style.backgroundImage = `url("${u}")`;
     }).catch(() => {});
   return el;
 }
@@ -873,6 +873,7 @@ function renderLibrary() {
     .filter((c) => (LIB.filter === "link" ? !!c.link : true))
     .filter((c) => !q || fold(c.title).includes(q))
     .sort((a, b) => b.mtime - a.mtime);
+  LIB.shown = shown;                       // a ordem da tela: anterior/próximo no clipe aberto
   let day = null, box = null;
   for (const c of shown) {
     const d = fmtDay(c.mtime);
@@ -912,13 +913,33 @@ $("#lib-folder").addEventListener("click", () => api().clip_action("", "folder")
 $$("#lib-filter .chip").forEach((b) => b.addEventListener("click", () => { LIB.filter = b.dataset.f; renderLibrary(); }));
 $("#lib-search").addEventListener("input", (e) => { LIB.q = e.target.value; if (LIB.loaded) renderLibrary(); });
 
-// ------------------------------------------------------------ clipe aberto
+// ------------------------------------------------------------ clipe aberto: ver e editar na mesma tela
+// O vídeo grande no centro, a linha do tempo com régua e zoom embaixo, os detalhes à direita. Arrastar as bordas
+// vermelhas ou desligar uma faixa de som transforma o "ver" em "editar": aparece "Salvar clipe editado".
 let playing = null;
+const ED = { info: null, a: 0, b: 0, on: new Set(), drag: null, prevKey: "", busy: false, zoom: 1, muted: false,
+  vol: 1, mode: "mix", seq: 0 };
+const edV = () => $("#player-video");
+const edA = () => $("#ed-audio");
+const fmtT = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60); const s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; };
+const SVG = {
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+  ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4.5h5.5V10M19.5 4.5l-8 8M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>',
+};
+$("#player-reveal").innerHTML = SVG.folder;
+$("#player-ext").innerHTML = SVG.ext;
+
 function paintPlayer(c) {
   $("#player-title").textContent = c.title;
   $("#player-title").title = c.title;
+  if (document.activeElement !== $("#player-name")) $("#player-name").value = c.title;
   $("#player-when").textContent = [fmtDate(c.mtime), fmtDur(c.dur), quality(c), fmtSize(c.size)].filter(Boolean).join(" · ");
-  $("#player-info").textContent = c.tracks.length > 1 ? `Tocando "${c.tracks[0]}" · o clipe tem ${c.tracks.length} faixas de som` : "";
+  $("#player-info").textContent = c.tracks.length > 1 ? `${c.tracks.length} faixas de som` : "";
+  const L = LIB.shown || LIB.list, i = L.findIndex((x) => x.name === c.name);
+  $("#pl-prev").disabled = i <= 0;
+  $("#pl-next").disabled = i < 0 || i >= L.length - 1;
   paintShare(c);
 }
 function paintShare(c) {
@@ -934,31 +955,273 @@ function paintShare(c) {
     ? `No ar · ${fmtLeft(c.link_expires)}`
     : `Quem tiver o link assiste no navegador, sem baixar nada. Some sozinho em ${SHARE.days === 1 ? "1 dia" : SHARE.days + " dias"}.`;
 }
-function openPlayer(c) {
+
+async function openPlayer(c) {
+  if (ED.busy) return toast("Espere terminar de salvar o clipe editado.");
   if (openId) setOpen(null);
   playing = c;
+  const seq = ++ED.seq;
+  Object.assign(ED, { info: { name: c.name, title: c.title, dur: c.dur || 0, tracks: [], has_mix: false },
+    a: 0, b: c.dur || 0, on: new Set(), prevKey: "", mode: "mix", drag: null });
   paintPlayer(c);
-  const v = $("#player-video");
+  $("#ed-tracks").innerHTML = "";
+  $("#ed-note").textContent = "";
+  $("#pl-tracks-box").hidden = true;
+  $("#ed-strip").style.backgroundImage = "";
+  $("#ed-prog").hidden = true;
+  const v = edV(), a = edA();
+  a.pause(); a.removeAttribute("src"); a.load();
   v.src = c.url;
+  edApplyVol();
   $("#player").hidden = false;
+  edZoom(1);
+  edDirty();
+  edDraw();
   v.play().catch(() => {});
+  let inf;
+  try {
+    inf = await api().edit_info(c.name);
+  } catch (e) {
+    return;                                       // sem informação de edição: o clipe ainda toca
+  }
+  if (seq !== ED.seq) return;                      // trocou de clipe enquanto carregava
+  Object.assign(ED, { info: inf, b: inf.dur, on: new Set(inf.tracks.map((t) => t.idx)) });
+  $("#ed-title").value = `${inf.title} (editado)`;
+  edTracks();
+  api().edit_strip(c.name).then((u) => { if (seq === ED.seq) $("#ed-strip").style.backgroundImage = `url("${u}")`; }).catch(() => {});
+  edRuler();
+  edDirty();
+  edDraw();
 }
+
 function closePlayer() {
-  const v = $("#player-video");
-  v.pause();
-  v.removeAttribute("src");
-  v.load();
+  if (ED.busy) { toast("Espere terminar de salvar o clipe editado."); return false; }
+  ED.seq++;
+  const v = edV(), a = edA();
+  v.pause(); a.pause();
+  v.removeAttribute("src"); a.removeAttribute("src");
+  v.load(); a.load();
   $("#player").hidden = true;
   playing = null;
+  ED.info = null;
+  return true;
 }
+
+function plStep(dir) {
+  if (!playing) return;
+  const L = LIB.shown || LIB.list, i = L.findIndex((x) => x.name === playing.name);
+  const n = L[i + dir];
+  if (n) openPlayer(n);
+}
+
+function edTracks() {
+  const inf = ED.info, box = $("#ed-tracks");
+  box.innerHTML = "";
+  for (const t of inf.tracks) {
+    const row = document.createElement("label");
+    row.className = "ed-track";
+    row.innerHTML = '<span class="nm"></span><span class="switch small"><input type="checkbox" checked><i></i></span>';
+    $(".nm", row).textContent = t.name;
+    $("input", row).addEventListener("change", (e) => {
+      e.target.checked ? ED.on.add(t.idx) : ED.on.delete(t.idx);
+      row.classList.toggle("off", !e.target.checked);
+      edPreview();
+      edDirty();
+    });
+    box.appendChild(row);
+  }
+  $("#pl-tracks-box").hidden = !inf.tracks.length;
+  $("#ed-note").textContent = inf.tracks.length
+    ? (inf.has_mix ? 'Desligue uma faixa para ouvir sem ela. "Tudo junto" é refeita só com as faixas ligadas.'
+      : 'Desligue uma faixa para ouvir sem ela.')
+    : "";
+}
+
+// o vídeo toca a mistura dele; com alguma faixa desligada, o som vem de uma prévia à parte (o vídeo fica mudo)
+async function edPreview() {
+  const inf = ED.info;
+  if (!inf) return;
+  const on = [...ED.on].sort((x, y) => x - y);
+  const key = on.join(",");
+  if (key === ED.prevKey) return;
+  ED.prevKey = key;
+  const v = edV(), a = edA();
+  const wasPlaying = !v.paused;
+  const stopA = () => { a.pause(); a.removeAttribute("src"); a.load(); };
+  if (!inf.tracks.length || (inf.has_mix && on.length === inf.tracks.length)) { stopA(); ED.mode = "mix"; return edApplyVol(); }
+  if (!on.length) { stopA(); ED.mode = "none"; return edApplyVol(); }
+  try {
+    const url = await api().edit_preview(inf.name, on);
+    if (ED.prevKey !== key || !ED.info) return;            // mudou de novo enquanto preparava
+    a.src = url;
+    ED.mode = "sep";
+    edApplyVol();
+    a.currentTime = v.currentTime;
+    if (wasPlaying || !v.paused) a.play().catch(() => {});
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+const edHasAudio = () => ED.mode === "sep" && !!edA().getAttribute("src");
+function edApplyVol() {
+  const v = edV(), a = edA();
+  v.volume = a.volume = ED.vol;
+  v.muted = ED.mode !== "mix" || ED.muted;
+  a.muted = ED.muted;
+  const off = ED.muted || ED.vol === 0;
+  $("#ed-mute").innerHTML = off ? SVG.mute : SVG.vol;
+  $("#ed-mute").classList.toggle("off", off);
+  $("#ed-vol").value = String(ED.muted ? 0 : ED.vol);
+}
+
+// editado = cortou ou desligou alguma faixa: só aí aparece "Salvar clipe editado"
+function edDirty() {
+  const inf = ED.info;
+  const d = (inf && inf.dur) || 0;
+  const trimmed = !!d && (ED.a > 0.05 || ED.b < d - 0.05);
+  const tracks = !!inf && inf.tracks.length > 0 && ED.on.size < inf.tracks.length;
+  $("#pl-edit").hidden = $("#ed-export").hidden = !(trimmed || tracks);
+  $("#ed-reset").hidden = !trimmed;
+  $("#player").classList.toggle("editing", trimmed || tracks);
+}
+
+function edDraw() {
+  const inf = ED.info;
+  if (!inf) return;
+  const d = inf.dur || 1, v = edV();
+  const pa = (ED.a / d) * 100, pb = (ED.b / d) * 100;
+  Object.assign($("#ed-sel").style, { left: pa + "%", width: pb - pa + "%" });
+  $("#ed-dim-l").style.width = pa + "%";
+  $("#ed-dim-r").style.width = 100 - pb + "%";
+  $("#ed-head").style.left = (v.currentTime / d) * 100 + "%";
+  $("#ed-time").textContent = `${fmtT(v.currentTime)} / ${fmtT(inf.dur || 0)}`;
+  const len = `${(ED.b - ED.a).toFixed(1).replace(".", ",")} s`;
+  $("#ed-range").innerHTML = $("#ed-reset").hidden
+    ? `Para cortar, arraste as bordas vermelhas da linha do tempo · <b>${len}</b>`
+    : `Trecho: <b>${fmtT(ED.a)}</b> até <b>${fmtT(ED.b)}</b> · <b>${len}</b>`;
+  $("#ed-play").classList.toggle("on", !v.paused);
+  $("#pl-big").hidden = !v.paused;
+}
+
+// régua de tempo: marcas que nunca ficam apertadas, seja qual for o zoom
+function edRuler() {
+  const box = $("#ed-ruler"), d = ED.info && ED.info.dur;
+  box.innerHTML = "";
+  if (!d) return;
+  const pps = ($("#ed-tlin").clientWidth || 800) / d;
+  const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * pps >= 64) || 120;
+  const minor = step / 5;
+  const lab = (t) => { const m = Math.floor(t / 60), s = t - m * 60;
+    return `${m}:${(step < 1 ? s.toFixed(1) : Math.round(s).toString()).padStart(step < 1 ? 4 : 2, "0")}`; };
+  let html = "";
+  for (let k = 0; k * minor <= d + 1e-6; k++) {
+    const t = k * minor, major = k % 5 === 0;
+    html += `<i class="${major ? "M" : ""}" style="left:${(t / d) * 100}%">${major ? `<span>${lab(t)}</span>` : ""}</i>`;
+  }
+  box.innerHTML = html;
+}
+const ZOOMS = [1, 2, 4, 8, 16];
+function edZoom(z) {
+  ED.zoom = Math.max(1, Math.min(16, z));
+  $("#ed-tlin").style.width = ED.zoom * 100 + "%";
+  $("#ed-zout").disabled = ED.zoom <= 1;
+  $("#ed-zin").disabled = ED.zoom >= 16;
+  edRuler();
+  edFollow(true);
+}
+function edFollow(center) {
+  const inf = ED.info, sc = $("#ed-scroll");
+  if (!inf || !inf.dur || ED.zoom <= 1) return;
+  const x = (edV().currentTime / inf.dur) * $("#ed-tlin").clientWidth;
+  if (center) sc.scrollLeft = x - sc.clientWidth / 2;
+  else if (x < sc.scrollLeft + 20 || x > sc.scrollLeft + sc.clientWidth - 40) sc.scrollLeft = x - sc.clientWidth * 0.15;
+}
+
+function edSeek(t) {
+  if (!ED.info) return;
+  const v = edV();
+  v.currentTime = Math.max(0, Math.min(ED.info.dur || v.duration || 0, t));
+  if (edHasAudio()) edA().currentTime = v.currentTime;
+  edDraw();
+}
+function edToggle() {
+  const v = edV(), a = edA();
+  if (!ED.info) return;
+  if (v.paused) {
+    if (v.currentTime < ED.a || v.currentTime >= ED.b - 0.05) edSeek(ED.a);
+    v.play().catch(() => {});
+    if (edHasAudio()) { a.currentTime = v.currentTime; a.play().catch(() => {}); }
+  } else {
+    v.pause(); a.pause();
+  }
+  edDraw();
+}
+
+const edTimeAt = (e) => {
+  const r = $("#ed-tlin").getBoundingClientRect();
+  return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (ED.info.dur || 0);
+};
+const MIN_LEN = 0.5;
+$("#ed-tlin").addEventListener("pointerdown", (e) => {
+  if (!ED.info || !ED.info.dur) return;
+  const h = e.target.dataset && e.target.dataset.h;
+  ED.drag = h || "seek";
+  $("#ed-tlin").setPointerCapture(e.pointerId);
+  if (!h) edSeek(edTimeAt(e));
+});
+$("#ed-tlin").addEventListener("pointermove", (e) => {
+  if (!ED.drag || !ED.info) return;
+  const t = edTimeAt(e);
+  if (ED.drag === "in") { ED.a = Math.min(t, ED.b - MIN_LEN); edSeek(ED.a); edDirty(); }
+  else if (ED.drag === "out") { ED.b = Math.max(t, ED.a + MIN_LEN); edSeek(ED.b); edDirty(); }
+  else edSeek(t);
+  edDraw();
+});
+$("#ed-tlin").addEventListener("pointerup", () => (ED.drag = null));
+$("#ed-scroll").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;                            // Ctrl + rodinha: zoom na linha do tempo
+  e.preventDefault();
+  const i = ZOOMS.indexOf(ED.zoom);
+  edZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + (e.deltaY < 0 ? 1 : -1)))]);
+}, { passive: false });
+$("#ed-zin").addEventListener("click", () => edZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(ED.zoom) + 1)]));
+$("#ed-zout").addEventListener("click", () => edZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(ED.zoom) - 1)]));
+window.addEventListener("resize", () => { if (!$("#player").hidden) edRuler(); });
+
+$("#ed-play").addEventListener("click", edToggle);
+$("#pl-big").addEventListener("click", edToggle);
+$("#player-video").addEventListener("click", edToggle);
+$("#ed-back").addEventListener("click", () => edSeek(edV().currentTime - 5));
+$("#ed-fwd").addEventListener("click", () => edSeek(edV().currentTime + 5));
+$("#ed-mute").addEventListener("click", () => { ED.muted = !ED.muted; if (!ED.muted && ED.vol === 0) ED.vol = 1; edApplyVol(); });
+$("#ed-vol").addEventListener("input", (e) => { ED.vol = Number(e.target.value); ED.muted = false; edApplyVol(); });
+$("#ed-set-in").addEventListener("click", () => { ED.a = Math.min(edV().currentTime, ED.b - MIN_LEN); edDirty(); edDraw(); });
+$("#ed-set-out").addEventListener("click", () => { ED.b = Math.max(edV().currentTime, ED.a + MIN_LEN); edDirty(); edDraw(); });
+$("#ed-reset").addEventListener("click", () => { if (ED.info) { ED.a = 0; ED.b = ED.info.dur; edDirty(); edDraw(); } });
+$("#pl-prev").addEventListener("click", () => plStep(-1));
+$("#pl-next").addEventListener("click", () => plStep(1));
+edV().addEventListener("timeupdate", () => {
+  const v = edV(), a = edA();
+  if (!ED.info) return;
+  if (!v.paused && v.currentTime >= ED.b - 0.02 && !$("#ed-reset").hidden) { v.pause(); a.pause(); edSeek(ED.b); }
+  if (!v.paused && edHasAudio() && Math.abs(a.currentTime - v.currentTime) > 0.08) a.currentTime = v.currentTime;
+  if (!v.paused) edFollow(false);
+  edDraw();
+});
+edV().addEventListener("pause", () => { edA().pause(); edDraw(); });
+edV().addEventListener("play", edDraw);
+edV().addEventListener("loadedmetadata", () => {
+  // clipe sem duração no índice: usa a do próprio vídeo
+  if (ED.info && !ED.info.dur && isFinite(edV().duration)) { ED.info.dur = ED.b = edV().duration; edRuler(); edDraw(); }
+});
+edV().addEventListener("error", () => {
+  if (playing && edV().getAttribute("src")) toast("Não deu para tocar aqui. Use \"Abrir fora\" (botão ↗ embaixo, à direita).");
+});
+
 async function clipAct(c, act, btn) {
   let arg = null;
   if (act === "delete" && !confirm(`Excluir "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).` +
     (c.link ? "\n\nO link continua no ar até sumir sozinho; se quiser tirar antes, use \"Apagar link\" primeiro." : ""))) return;
-  if (act === "rename") {
-    arg = prompt("Novo nome do clipe:", c.title);
-    if (!arg || arg === c.title) return;
-  }
   if (btn) btn.disabled = true;
   try {
     await api().clip_action(c.name, act, arg);
@@ -970,14 +1233,104 @@ async function clipAct(c, act, btn) {
     if (btn) btn.disabled = false;
   }
 }
+
+// renomear: o arquivo muda de nome, então o vídeo solta o arquivo antes e volta a tocar do mesmo ponto
+$("#player-name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") e.target.blur();
+  if (e.key === "Escape") { e.target.value = playing ? playing.title : ""; e.target.blur(); }
+});
+$("#player-name").addEventListener("change", async (e) => {
+  const c = playing, t = e.target.value.trim();
+  if (!c || !t || t === c.title) { e.target.value = c ? c.title : ""; return; }
+  if (ED.busy) { e.target.value = c.title; return toast("Espere terminar de salvar o clipe editado."); }
+  const v = edV(), at = v.currentTime, was = !v.paused;
+  v.pause(); edA().pause();
+  v.removeAttribute("src"); v.load();
+  let nn = null;
+  try {
+    nn = await api().clip_action(c.name, "rename", t);
+    toast("Nome trocado");
+  } catch (err) {
+    toast(errText(err));
+  }
+  await loadLibrary();
+  const n = LIB.list.find((x) => x.name === (nn || c.name)) || c;
+  playing = n;
+  if (ED.info) { ED.info.name = n.name; ED.info.title = n.title; ED.prevKey = ""; }
+  paintPlayer(n);
+  e.target.value = n.title;
+  v.src = n.url;
+  v.addEventListener("loadedmetadata", () => { v.currentTime = at; if (was) v.play().catch(() => {}); }, { once: true });
+  edPreview();
+});
+
 $("#player-close").addEventListener("click", closePlayer);
-$("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
 $("#player-discord").addEventListener("click", (e) => { if (playing) copyForDiscord(playing, e.currentTarget); });
 $("#player-share").addEventListener("click", (e) => { if (playing) shareClip(playing, e.currentTarget); });
 $("#player-unshare").addEventListener("click", (e) => { if (playing) unshareClip(playing, e.currentTarget); });
-$("#player-rename").addEventListener("click", (e) => { if (playing) clipAct(playing, "rename", e.currentTarget); });
 $("#player-reveal").addEventListener("click", (e) => { if (playing) clipAct(playing, "reveal", e.currentTarget); });
 $("#player-delete").addEventListener("click", (e) => { if (playing) clipAct(playing, "delete", e.currentTarget); });
+$("#player-ext").addEventListener("click", () => {
+  const c = playing;
+  if (!c || !closePlayer()) return;
+  api().clip_action(c.name, "open").catch((e) => toast(errText(e)));
+});
+
+$("#ed-export").addEventListener("click", async () => {
+  if (!ED.info || ED.busy) return;
+  const v = edV(), a = edA();
+  v.pause(); a.pause();
+  ED.busy = true;
+  const btn = $("#ed-export");
+  btn.disabled = true;
+  btn.textContent = "Salvando…";
+  const bar = $("#ed-prog");
+  bar.hidden = false;
+  $("i", bar).style.width = "0%";
+  const timer = setInterval(async () => {
+    try { const p = await api().edit_progress(); $("i", bar).style.width = p.pct + "%"; } catch (e) { /* ignora */ }
+  }, 300);
+  try {
+    const out = await api().edit_export(ED.info.name, ED.a, ED.b, [...ED.on], $("#ed-title").value);
+    $("i", bar).style.width = "100%";
+    toast(`Clipe editado salvo: ${out}`);
+    // volta para o clipe inteiro, com todas as faixas: o editado já está na biblioteca
+    ED.a = 0;
+    ED.b = ED.info.dur;
+    ED.on = new Set(ED.info.tracks.map((t) => t.idx));
+    edTracks();
+    edPreview();
+    edDirty();
+    edDraw();
+    await loadLibrary();
+    if (playing) paintPlayer(playing);
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    clearInterval(timer);
+    ED.busy = false;
+    bar.hidden = true;
+    btn.disabled = false;
+    btn.textContent = "Salvar clipe editado";
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ($("#player").hidden) {
+    if (e.key === "Escape" && openId && !hkActive) setOpen(null);
+    return;
+  }
+  if (e.target.matches && e.target.matches("input[type=text], textarea")) return;
+  const k = e.key.toLowerCase();
+  if (e.key === "Escape") closePlayer();
+  else if (e.key === " ") { e.preventDefault(); edToggle(); }
+  else if (k === "i") $("#ed-set-in").click();
+  else if (k === "o") $("#ed-set-out").click();
+  else if (k === "m") $("#ed-mute").click();
+  else if (e.target.type === "range") return;
+  else if (e.key === "ArrowLeft") { e.preventDefault(); edSeek(edV().currentTime - (e.shiftKey ? 1 / 30 : 5)); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); edSeek(edV().currentTime + (e.shiftKey ? 1 / 30 : 5)); }
+});
 
 // ------------------------------------------------------------ links (ligar/desligar em Ajustes)
 let SHARE = { on: false, terms: "", days: 7, agreed: false };
@@ -1104,20 +1457,6 @@ async function copyForDiscord(c, btn) {
     discordBusy = false;
   }
 }
-$("#player-ext").addEventListener("click", () => {
-  const c = playing;
-  closePlayer();
-  if (c) api().clip_action(c.name, "open").catch((e) => toast(errText(e)));
-});
-$("#player-video").addEventListener("error", () => {
-  if (playing && $("#player-video").getAttribute("src")) toast("Não deu para tocar aqui. Use \"Abrir fora\".");
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !$("#editor").hidden) return;
-  if (!$("#player").hidden) closePlayer();
-  else if (openId && !hkActive) setOpen(null);
-});
-
 // ------------------------------------------------------------ barra do topo: o que o Katana está fazendo
 function renderRec(st) {
   const m = st.modules.find((x) => x.id === "clips");
@@ -1161,201 +1500,6 @@ $("#rec-on").addEventListener("click", async (e) => {
     if (m && m.level === "error") toast(`Clipes: ${m.status}`);
   } catch (err) { toast(errText(err)); }
   finally { b.disabled = false; }
-});
-
-// ------------------------------------------------------------ editor de clipes
-const ED = { info: null, a: 0, b: 0, on: new Set(), drag: null, prevKey: "", busy: false };
-const edV = () => $("#ed-video");
-const edA = () => $("#ed-audio");
-const fmtT = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60); const s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; };
-
-async function openEditor(c) {
-  if (playing) closePlayer();
-  let inf;
-  try {
-    inf = await api().edit_info(c.name);
-  } catch (e) {
-    return toast(errText(e));
-  }
-  Object.assign(ED, { info: inf, a: 0, b: inf.dur, on: new Set(inf.tracks.map((t) => t.idx)), prevKey: "" });
-  $("#ed-title").value = `${inf.title} (editado)`;
-  $("#ed-strip").style.backgroundImage = "";
-  api().edit_strip(c.name).then((u) => ($("#ed-strip").style.backgroundImage = `url(${u})`)).catch(() => {});
-  const box = $("#ed-tracks");
-  box.innerHTML = "";
-  for (const t of inf.tracks) {
-    const row = document.createElement("label");
-    row.className = "ed-track";
-    row.innerHTML = '<span class="nm"></span><span class="switch small"><input type="checkbox" checked><i></i></span>';
-    $(".nm", row).textContent = t.name;
-    $("input", row).addEventListener("change", (e) => {
-      e.target.checked ? ED.on.add(t.idx) : ED.on.delete(t.idx);
-      row.classList.toggle("off", !e.target.checked);
-      edPreview();
-    });
-    box.appendChild(row);
-  }
-  $("#ed-note").textContent = inf.tracks.length
-    ? (inf.has_mix ? 'A faixa "Tudo junto" é refeita só com as faixas ligadas.' : 'O clipe editado ganha uma faixa "Tudo junto" com as faixas ligadas.')
-    : "Este clipe não tem som.";
-  $("#ed-prog").hidden = true;
-  $("#ed-export").disabled = false;
-  const v = edV();
-  v.src = inf.url;
-  v.currentTime = 0;
-  $("#editor").hidden = false;
-  edPreview();
-  edDraw();
-}
-
-function closeEditor() {
-  if (ED.busy) return toast("Espere terminar de salvar o clipe editado.");
-  const v = edV(), a = edA();
-  v.pause(); a.pause();
-  v.removeAttribute("src"); a.removeAttribute("src");
-  v.load(); a.load();
-  $("#editor").hidden = true;
-  ED.info = null;
-}
-
-async function edPreview() {
-  const inf = ED.info;
-  if (!inf) return;
-  const on = [...ED.on].sort((x, y) => x - y);
-  const key = on.join(",");
-  if (key === ED.prevKey) return;
-  ED.prevKey = key;
-  const v = edV(), a = edA();
-  const wasPlaying = !v.paused;
-  if (!inf.tracks.length) { v.muted = true; return; }
-  // todas ligadas num clipe com "Tudo junto": o próprio vídeo já toca a mistura certa
-  if (inf.has_mix && on.length === inf.tracks.length) {
-    a.pause(); a.removeAttribute("src"); a.load();
-    v.muted = false;
-    return;
-  }
-  v.muted = true;
-  if (!on.length) { a.pause(); a.removeAttribute("src"); a.load(); return; }
-  try {
-    const url = await api().edit_preview(inf.name, on);
-    if (ED.prevKey !== key || !ED.info) return;            // mudou de novo enquanto preparava
-    a.src = url;
-    a.currentTime = v.currentTime;
-    if (wasPlaying || !v.paused) a.play().catch(() => {});
-  } catch (e) {
-    toast(errText(e));
-  }
-}
-
-const edHasAudio = () => !!edA().getAttribute("src");
-
-function edDraw() {
-  const inf = ED.info;
-  if (!inf) return;
-  const d = inf.dur || 1, v = edV();
-  const pa = (ED.a / d) * 100, pb = (ED.b / d) * 100;
-  Object.assign($("#ed-sel").style, { left: pa + "%", width: pb - pa + "%" });
-  $("#ed-dim-l").style.width = pa + "%";
-  $("#ed-dim-r").style.width = 100 - pb + "%";
-  $("#ed-head").style.left = (v.currentTime / d) * 100 + "%";
-  $("#ed-time").textContent = `${fmtT(v.currentTime)} / ${fmtT(d)}`;
-  $("#ed-range").innerHTML = `Trecho: <b>${fmtT(ED.a)}</b> até <b>${fmtT(ED.b)}</b> · <b>${(ED.b - ED.a).toFixed(1).replace(".", ",")} s</b>`;
-  $("#ed-play").classList.toggle("on", !v.paused);
-}
-
-function edSeek(t) {
-  const v = edV();
-  v.currentTime = Math.max(0, Math.min(ED.info.dur, t));
-  if (edHasAudio()) edA().currentTime = v.currentTime;
-  edDraw();
-}
-
-function edToggle() {
-  const v = edV(), a = edA();
-  if (v.paused) {
-    if (v.currentTime < ED.a || v.currentTime >= ED.b - 0.05) edSeek(ED.a);
-    v.play().catch(() => {});
-    if (edHasAudio()) { a.currentTime = v.currentTime; a.play().catch(() => {}); }
-  } else {
-    v.pause(); a.pause();
-  }
-  edDraw();
-}
-
-const edTimeAt = (e) => {
-  const r = $("#ed-tl").getBoundingClientRect();
-  return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * ED.info.dur;
-};
-const MIN_LEN = 0.5;
-$("#ed-tl").addEventListener("pointerdown", (e) => {
-  if (!ED.info) return;
-  const h = e.target.dataset && e.target.dataset.h;
-  ED.drag = h || "seek";
-  $("#ed-tl").setPointerCapture(e.pointerId);
-  if (!h) edSeek(edTimeAt(e));
-});
-$("#ed-tl").addEventListener("pointermove", (e) => {
-  if (!ED.drag || !ED.info) return;
-  const t = edTimeAt(e);
-  if (ED.drag === "in") { ED.a = Math.min(t, ED.b - MIN_LEN); edSeek(ED.a); }
-  else if (ED.drag === "out") { ED.b = Math.max(t, ED.a + MIN_LEN); edSeek(ED.b); }
-  else edSeek(t);
-});
-$("#ed-tl").addEventListener("pointerup", () => (ED.drag = null));
-$("#ed-play").addEventListener("click", edToggle);
-$("#ed-set-in").addEventListener("click", () => { ED.a = Math.min(edV().currentTime, ED.b - MIN_LEN); edDraw(); });
-$("#ed-set-out").addEventListener("click", () => { ED.b = Math.max(edV().currentTime, ED.a + MIN_LEN); edDraw(); });
-$("#ed-close").addEventListener("click", closeEditor);
-edV().addEventListener("timeupdate", () => {
-  const v = edV(), a = edA();
-  if (!ED.info) return;
-  if (!v.paused && v.currentTime >= ED.b) { v.pause(); a.pause(); edSeek(ED.b); }
-  if (!v.paused && edHasAudio() && Math.abs(a.currentTime - v.currentTime) > 0.08) a.currentTime = v.currentTime;
-  edDraw();
-});
-edV().addEventListener("pause", edDraw);
-edV().addEventListener("play", edDraw);
-edV().addEventListener("error", () => { if (ED.info) toast("Não deu para abrir o vídeo no editor."); });
-
-$("#ed-export").addEventListener("click", async () => {
-  if (!ED.info || ED.busy) return;
-  const v = edV(), a = edA();
-  v.pause(); a.pause();
-  ED.busy = true;
-  const btn = $("#ed-export");
-  btn.disabled = true;
-  btn.textContent = "Salvando…";
-  const bar = $("#ed-prog");
-  bar.hidden = false;
-  $("i", bar).style.width = "0%";
-  const timer = setInterval(async () => {
-    try { const p = await api().edit_progress(); $("i", bar).style.width = p.pct + "%"; } catch (e) { /* ignora */ }
-  }, 300);
-  try {
-    const out = await api().edit_export(ED.info.name, ED.a, ED.b, [...ED.on], $("#ed-title").value);
-    $("i", bar).style.width = "100%";
-    ED.busy = false;
-    toast(`Clipe editado salvo: ${out}`);
-    closeEditor();
-    await loadLibrary();
-  } catch (e) {
-    toast(errText(e));
-  } finally {
-    clearInterval(timer);
-    ED.busy = false;
-    btn.disabled = false;
-    btn.textContent = "Salvar clipe editado";
-  }
-});
-
-document.addEventListener("keydown", (e) => {
-  if ($("#editor").hidden || e.target.id === "ed-title") return;
-  if (e.key === "Escape") closeEditor();
-  else if (e.key === " ") { e.preventDefault(); edToggle(); }
-  else if (e.key.toLowerCase() === "i") $("#ed-set-in").click();
-  else if (e.key.toLowerCase() === "o") $("#ed-set-out").click();
-  else if (e.key === "ArrowLeft") edSeek(edV().currentTime - (e.shiftKey ? 1 : 1 / 30));
-  else if (e.key === "ArrowRight") edSeek(edV().currentTime + (e.shiftKey ? 1 : 1 / 30));
 });
 
 // ------------------------------------------------------------ configurações

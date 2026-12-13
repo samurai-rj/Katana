@@ -253,6 +253,13 @@ def driver(app: kapp.App) -> None:
             js(app, "document.querySelector('#lib-grid .clip').click()")
             opened = wait(lambda: js(app, "!document.querySelector('#player').hidden && document.querySelector('#player-title').textContent"), 4)
             check("clipe novo aparece em Clipes e abre ao clicar", card and opened and opened.startswith("Clipe"), opened)
+            # ver e editar na mesma tela: faixas no painel, régua de tempo, "Salvar" só depois de editar
+            ntr = wait(lambda: js(app, "document.querySelectorAll('#ed-tracks .ed-track').length"), 4)
+            check("clipe aberto já é o editor: faixas de som, régua e 'Salvar' escondido sem edição",
+                  ntr and js(app, "document.querySelector('#ed-export').hidden && !!document.querySelector('#ed-ruler i.M')"), ntr)
+            js(app, "document.querySelector('#ed-tracks input').click()")
+            check("desligar uma faixa mostra 'Salvar clipe editado'",
+                  wait(lambda: js(app, "!document.querySelector('#ed-export').hidden && !document.querySelector('#pl-edit').hidden"), 3))
             js(app, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
             check("Esc fecha o clipe aberto", wait(lambda: js(app, "document.querySelector('#player').hidden"), 3))
             info = js_call(app, "window.pywebview.api.share_info()")
