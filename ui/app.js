@@ -181,7 +181,7 @@ const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""
 
 function makeField(mid, f) {
   // <label> repassa cliques para o 1º botão dentro dele: listas e botões usam <div>
-  const el = document.createElement(["profiles", "button", "hotkey", "duration", "cleanup", "games"].includes(f.type) ? "div" : "label");
+  const el = document.createElement(["profiles", "button", "hotkey", "duration", "cleanup", "games", "apps"].includes(f.type) ? "div" : "label");
   el.className = "field " + f.type;
   el.dataset.key = f.key;
   const send = async (v) => {
@@ -247,6 +247,8 @@ function makeField(mid, f) {
     return makeCleanup(mid, el);
   } else if (f.type === "games") {
     return makeGames(mid, el);
+  } else if (f.type === "apps") {
+    return makeApps(mid, el);
   } else if (f.type === "hotkey") {
     el.innerHTML = `<span class="lab"></span><button class="hk" type="button"></button>
       <small class="hk-tip">Clique para trocar</small><small class="hk-warn" hidden></small>`;
@@ -320,6 +322,88 @@ function updateProfiles(el, f) {
     list.appendChild(row);
   });
   $(".pnew", el).hidden = f.value.length >= f.max;
+}
+
+// ------------------------------------------------------------ Modo Jogo: programas pausados durante o jogo
+function makeApps(mid, el) {
+  el.innerHTML = `<span class="lab">Pausar durante o jogo</span>
+    <small class="ap-note">O programa congela e volta de onde parou quando o jogo fecha. Libera a CPU e a placa de vídeo
+      que ele usava; a memória dele continua reservada.</small>
+    <div class="ap-now" hidden><div class="ap-now-head"><b>Pausado agora</b>
+      <button class="btn small ap-resume" type="button">Retomar agora</button></div><div class="ap-now-list"></div></div>
+    <div class="ap-fail" hidden></div>
+    <div class="ap-list"></div>
+    <div class="ap-add"><select><option value="">Escolha um programa aberto…</option></select>
+      <button class="btn small" type="button">Adicionar</button></div>`;
+  const act = async (key, v) => {
+    try {
+      render(await api().set_module_setting(mid, key, v));
+    } catch (e) {
+      toast(errText(e));
+    }
+  };
+  $(".ap-add .btn", el).addEventListener("click", (e) => {
+    e.preventDefault();
+    const v = $(".ap-add select", el).value;
+    if (!v) return toast("Escolha um programa na lista");
+    act("app_add", v);
+  });
+  $(".ap-list", el).addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act=remove]");
+    if (!b) return;
+    e.preventDefault();
+    act("app_remove", b.closest(".ap-row").dataset.exe);
+  });
+  $(".ap-resume", el).addEventListener("click", (e) => { e.preventDefault(); act("resume_now", true); });
+  return el;
+}
+
+function updateApps(el, f) {
+  const v = f.value;
+  el._val = v;
+  const sig = JSON.stringify(v);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  const now = $(".ap-now", el);
+  now.hidden = !v.now.length;
+  $(".ap-now-list", el).innerHTML = "";
+  for (const n of v.now) {
+    const d = document.createElement("div");
+    d.innerHTML = "<b></b> <span></span>";
+    $("b", d).textContent = n.name;
+    $("span", d).textContent = n.text;
+    $(".ap-now-list", el).appendChild(d);
+  }
+  const fail = $(".ap-fail", el);
+  fail.hidden = !v.fails.length;
+  fail.textContent = v.fails.length ? "Não pausou: " + v.fails.join("; ") : "";
+  const list = $(".ap-list", el);
+  list.innerHTML = "";
+  if (!v.picked.length) {
+    list.innerHTML = '<div class="pempty">Nenhum programa escolhido. Adicione aqui embaixo o que você não usa enquanto joga (ex.: navegador, launcher, programa de sincronizar arquivos).</div>';
+  }
+  for (const a of v.picked) {
+    const row = document.createElement("div");
+    row.className = "ap-row" + (a.paused ? " paused" : "");
+    row.dataset.exe = a.exe;
+    row.innerHTML = `<div class="ap-info"><div><b class="ap-name"></b><span class="ap-tag">PAUSADO</span></div>
+      <small class="ap-state"></small><small class="ap-warn"></small></div>
+      <button class="btn icon danger" data-act="remove" title="Tirar da lista">✕</button>`;
+    $(".ap-name", row).textContent = a.name;
+    $(".ap-state", row).textContent = a.info;
+    $(".ap-warn", row).textContent = a.warn ? "Atenção: " + a.warn : "";
+    list.appendChild(row);
+  }
+  const sel = $(".ap-add select", el);
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">Escolha um programa aberto…</option>';
+  for (const o of v.options) {
+    const opt = document.createElement("option");
+    opt.value = o.exe;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  }
+  if (v.options.some((o) => o.exe === keep)) sel.value = keep;
 }
 
 // ------------------------------------------------------------ Modo Jogo: jogos já vistos
@@ -495,6 +579,7 @@ function updateField(el, f) {
   if (f.type === "profiles") return updateProfiles(el, f);
   if (f.type === "cleanup") return updateCleanup(el, f);
   if (f.type === "games") return updateGames(el, f);
+  if (f.type === "apps") return updateApps(el, f);
   const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
   if (f.type === "bool") $("input", el).checked = !!f.value;
   else if (f.type === "hotkey") {

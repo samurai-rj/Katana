@@ -20,7 +20,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
 | 🧹 **Faxina honesta**: mostra o que ocupa espaço (temporários, caches de jogo, Discord, FiveM, clipes antigos), explica cada item e limpa só o que você marcar | ✅ pronto |
-| 🎮 **Modo Jogo**: quando um jogo abre em tela cheia, troca o perfil de áudio e liga o Overlay e os Clipes; quando ele fecha, volta tudo como estava | ✅ pronto |
+| 🎮 **Modo Jogo**: quando um jogo abre em tela cheia, pausa os programas que você escolher, troca o perfil de áudio e liga o Overlay e os Clipes; quando ele fecha, volta tudo como estava | ✅ pronto |
 
 ## 🎙️ Microfone Limpo
 
@@ -106,12 +106,16 @@ Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos
 
 Abriu o jogo, o Katana se arruma sozinho; fechou o jogo, tudo volta como estava.
 
+- **Pausa os programas que você escolher** (navegador, launcher, sincronizador de arquivos...): o programa congela e volta de onde parou quando o jogo fecha. A tela mostra o que foi pausado e quanto de CPU ele usava. A memória dele continua reservada; o que se libera é a CPU e a placa de vídeo.
+  - Programas do Windows, o Katana, o jogo e o launcher dele nunca são pausados. Discord, OBS e Steam podem, mas com aviso (a call cai, a gravação para, o jogo pode reclamar).
+  - **Retomar agora**: no cartão ou no menu do ícone perto do relógio, a qualquer momento.
+  - Programa aberto durante o jogo não é pausado (foi você que abriu).
 - **Ao abrir um jogo em tela cheia** (ou se ele já estiver aberto quando você liga o Modo Jogo, mesmo com outro programa na frente): troca para o Perfil de Áudio que você escolher e liga o Overlay de FPS e/ou os Clipes.
-- **Ao fechar o jogo:** desliga só o que ele mesmo ligou e devolve o som de antes, inclusive o dispositivo de comunicação que o Discord usa. Alt+Tab não desfaz nada: só conta quando o jogo fecha de verdade.
+- **Ao fechar o jogo:** retoma os programas pausados, desliga só o que ele mesmo ligou e devolve o som de antes, inclusive o dispositivo de comunicação que o Discord usa. Alt+Tab não desfaz nada: só conta quando o jogo fecha de verdade.
 - Se você mexer no som durante o jogo, ele respeita e não volta o som por cima da sua mudança.
 - **Por jogo:** cada jogo aparece sozinho na lista na primeira vez que abre. Dá para desligar o Modo Jogo num jogo ou escolher outro perfil só para ele.
-- Se o Katana fechar ou cair no meio de um jogo, ele desfaz tudo ao sair ou na próxima vez que abrir.
-- Não mexe no Windows por conta própria: nada de "Não perturbe", plano de energia ou fechar programas. Só usa o que o Katana já faz.
+- Se o Katana fechar ou cair no meio de um jogo, ele desfaz tudo (inclusive retoma os pausados) ao sair ou na próxima vez que abrir.
+- Não fecha programas nem mexe em "Não perturbe" ou plano de energia.
 
 ## 🧹 Faxina honesta
 
@@ -191,6 +195,7 @@ tools/make_icon.py  gera o ícone
   - `tests\clips_sync.py`: monta clipes com imagem e som de teste e mede a sincronia (sem gravar a sua tela).
   - `tests\fps_overlay_test.py`: contas de FPS com horários sintéticos e a janela do overlay conferida pelo Windows (sem print da tela).
   - `tests\cleanup_test.py`: Faxina numa pasta falsa cheia de armadilhas (junção para fora, arquivo aberto, arquivo novo).
+  - `tests\game_pause_test.py`: pausa e retoma programas de teste de verdade (cópias do Python), nunca os seus.
   - `tests\game_mode_test.py`: Modo Jogo com um jogo de mentira e dispositivos de som de mentira.
   - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).

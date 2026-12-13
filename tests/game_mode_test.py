@@ -123,7 +123,7 @@ check("não liga os Clipes (opção desligada)", not cl.running)
 check("troca para o perfil escolhido", sound()["default_out"] == "o1" and sound()["vol_out"] == 50, sound())
 st = g.status()[0]
 check("status diz o jogo e o que fez", st.startswith("Jogando FiveM há 0 min") and "Overlay de FPS" in st and "Fone" in st, st)
-games = g.settings()[3]["value"]
+games = next(x for x in g.settings() if x["key"] == "games")["value"]
 check("jogo entra na lista com nome amigável (sem a versão do FiveM)",
       [(x["key"], x["name"], x["playing"]) for x in games] == [("fivem_gtaprocess.exe", "FiveM", True)], games)
 check("anotado para desfazer se o Katana cair", cfg.module("game_mode").get("pending", {}).get("turned_on") == ["fps_overlay"])
@@ -178,7 +178,7 @@ close(555)
 reg.set_setting("game_mode", "game", {"key": "fivem_gtaprocess.exe", "on": True, "profile": "default"})
 play(556, "eldenring.exe")
 g.tick()
-check("outro jogo entra na lista sozinho", {x["name"] for x in g.settings()[3]["value"]} == {"FiveM", "eldenring"})
+check("outro jogo entra na lista sozinho", {x["name"] for x in next(x for x in g.settings() if x["key"] == "games")["value"]} == {"FiveM", "eldenring"})
 try:
     reg.set_setting("game_mode", "forget", "eldenring.exe")
     check("não deixa esquecer o jogo aberto", False)
@@ -187,7 +187,7 @@ except ValueError:
 close(556)
 g.tick()
 reg.set_setting("game_mode", "forget", "eldenring.exe")
-check("esquecer tira da lista", [x["key"] for x in g.settings()[3]["value"]] == ["fivem_gtaprocess.exe"])
+check("esquecer tira da lista", [x["key"] for x in next(x for x in g.settings() if x["key"] == "games")["value"]] == ["fivem_gtaprocess.exe"])
 
 # ---- Clipes também
 reg.set_setting("game_mode", "clips", True)

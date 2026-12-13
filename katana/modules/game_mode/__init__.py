@@ -1,8 +1,10 @@
 """Modo Jogo: quando um jogo abre em tela cheia, prepara o Katana do seu jeito e desfaz tudo quando ele fecha.
 
-Não mexe no Windows por conta própria. Só usa o que o Katana já faz:
+O que ele faz (só o que você escolheu):
 - troca para um Perfil de Áudio (e volta para o som de antes);
-- liga o Overlay de FPS e/ou os Clipes (e desliga só o que ele mesmo ligou).
+- liga o Overlay de FPS e/ou os Clipes (e desliga só o que ele mesmo ligou);
+- PAUSA os programas que você escolher (o "suspender processo" do Windows: congela e volta de onde parou) e mostra
+  quanto de CPU eles usavam. Quando o jogo fecha, retoma todos.
 
 O jogo "acaba" quando o PROCESSO dele fecha (Alt+Tab não desfaz nada). Se você mexer no som durante o jogo,
 o Modo Jogo respeita: não volta o som por cima da sua mudança. Se o Katana cair no meio de um jogo, o que
@@ -16,6 +18,7 @@ import re
 import threading
 import time
 
+from ...core import notify, suspend
 from ...core.modules import Module
 
 log = logging.getLogger("katana.gamemode")
@@ -56,6 +59,18 @@ def _detect(known: set[str], off: set[str]):
     return None
 
 
+def _fmt_mem(b: float) -> str:
+    return f"{b / 2**30:.1f} GB".replace(".", ",") if b >= 2**30 else f"{b / 2**20:.0f} MB"
+
+
+def _app_name(exe: str) -> str:
+    return re.sub(r"\.exe$", "", exe, flags=re.I)
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " e " + names[-1]
+
+
 def _alive(pid: int) -> bool:
     import psutil
     try:
@@ -67,11 +82,13 @@ def _alive(pid: int) -> bool:
 class GameMode(Module):
     id = "game_mode"
     name = "Modo Jogo"
-    desc = ("Quando um jogo abre em tela cheia, troca o perfil de áudio e liga o Overlay e os Clipes do seu jeito. "
-            "Quando o jogo fecha, volta tudo como estava.")
+    desc = ("Quando um jogo abre em tela cheia, pausa os programas que você escolher, troca o perfil de áudio e liga "
+            "o Overlay e os Clipes. Quando o jogo fecha, volta tudo como estava.")
     icon = "gamepad"
     category = "game"
-    hint = "Não mexe no Windows por conta própria: só usa o que o Katana já faz e desfaz tudo quando o jogo fecha."
+    hint = ("Só pausa o que você escolher: programas do Windows, o jogo e o launcher dele nunca são pausados. "
+            "Tudo é retomado quando o jogo fecha.")
+    tray_label = "Modo Jogo"
 
     detect = staticmethod(_detect)     # testes trocam por um jogo de mentira
     alive = staticmethod(_alive)
@@ -83,6 +100,7 @@ class GameMode(Module):
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
         self.last = ""                 # resumo do último jogo (status)
+        self._apps_cache: tuple[float, list] = (0.0, [])
 
     # ------------------------------------------------------------ opções
     def _opt(self, key, default):
@@ -154,7 +172,7 @@ class GameMode(Module):
     # ------------------------------------------------------------ entrar / sair
     def _begin(self, pid: int, key: str, name: str) -> None:
         s = {"pid": pid, "key": key, "name": name, "since": time.time(), "turned_on": [], "audio": None,
-             "applied": None, "notes": []}
+             "applied": None, "notes": [], "paused": [], "paused_info": [], "paused_text": "", "pause_fail": []}
         self.session = s
         reg = self.registry
         for mid, opt, label in ACTIONS:
@@ -184,8 +202,11 @@ class GameMode(Module):
             except Exception as e:  # noqa: BLE001
                 log.warning("modo jogo: perfil não aplicado: %s", e)
                 s["notes"].append("perfil não trocou")
-        self.cfg["pending"] = {k: s[k] for k in ("name", "turned_on", "audio", "applied")}
+        self._pause_apps(s)
+        self.cfg["pending"] = {k: s[k] for k in ("name", "turned_on", "audio", "applied", "paused")}
         self.config.flush()                             # na hora: se o Katana cair agora, dá para desfazer
+        if s["paused"]:
+            notify.show(f"Modo Jogo ({name}): {s['paused_text']}")
         log.info("modo jogo: entrou (%s, pid %s): %s", name, pid, ", ".join(s["notes"]) or "nada a fazer")
         self.notify_changed()
 
@@ -196,6 +217,9 @@ class GameMode(Module):
                 return
             reg = self.registry
             undone = []
+            back = self._resume(s)
+            if back:
+                undone.append(_join(back))
             for mid in s.get("turned_on", []):
                 m = reg and reg.modules.get(mid)
                 if m and (m.running or m.cfg.get("enabled")):
@@ -228,6 +252,8 @@ class GameMode(Module):
             self.last = f"{why}: " + (("voltou " + ", ".join(undone)) if undone else "nada para desfazer") + \
                 (f" · {kept}" if kept else "")
             log.info("modo jogo: saiu: %s", self.last)
+            if back:
+                notify.show(f"Modo Jogo: {_join(back)} {'voltou' if len(back) == 1 else 'voltaram'}")
         self.notify_changed()
 
     def _recover(self) -> None:
@@ -236,13 +262,154 @@ class GameMode(Module):
             log.info("modo jogo: desfazendo o que ficou da última vez")
             self._end("Katana fechou durante o jogo")
 
+    # ------------------------------------------------------------ pausar programas
+    def _family_block(self, exe: str) -> str:
+        """O jogo e o que é dele (launcher, navegador interno...) nunca são pausados."""
+        n = exe.lower()
+        for k in self._games():
+            head = re.split(r"[_.\-]", k)[0]
+            if len(head) >= 3 and n.startswith(head):
+                return "é parte de um jogo da lista"
+        return ""
+
+    def _pause_apps(self, s: dict) -> None:
+        picks = {x.lower() for x in self.cfg.get("pause", [])}
+        if not picks:
+            return
+        import psutil
+        from ...core import procloop
+        snap = procloop.snapshot()
+        family = {s["pid"]} | set(procloop.ancestors(s["pid"], snap=snap)) | set(procloop.children(s["pid"], snap))
+        head = re.split(r"[_.\-]", s["key"])[0]
+        targets: dict[str, list] = {}
+        for pid, (_, name) in snap.items():
+            n = name.lower()
+            if n not in picks or pid in family or suspend.blocked(n) or (len(head) >= 3 and n.startswith(head)):
+                continue
+            try:
+                pr = psutil.Process(pid)
+                targets.setdefault(n, []).append((pr, pr.create_time(), pr.cpu_times()))
+            except psutil.Error:
+                continue
+        if not targets:
+            return
+        t0 = time.monotonic()
+        time.sleep(0.5)                                 # mede quanto de CPU eles usam AGORA (antes de pausar)
+        dt = time.monotonic() - t0
+        ncpu = psutil.cpu_count() or 1
+        # anota ANTES de pausar: se o Katana cair no meio, a próxima abertura retoma
+        s["paused"] = [{"pid": pr.pid, "name": n, "ct": ct} for n, lst in targets.items() for pr, ct, _ in lst]
+        self.cfg["pending"] = {k: s[k] for k in ("name", "turned_on", "audio", "applied", "paused")}
+        self.config.flush()
+        done, info, fails = [], [], []
+        for n, lst in targets.items():
+            cpu = mem = 0.0
+            ok = 0
+            why = ""
+            for pr, ct, before in lst:
+                try:
+                    now = pr.cpu_times()
+                    cpu += (now.user + now.system - before.user - before.system) / dt / ncpu * 100
+                    mem += pr.memory_info().rss
+                except psutil.Error:
+                    pass
+                try:
+                    suspend.suspend(pr.pid)
+                    done.append({"pid": pr.pid, "name": n, "ct": ct})
+                    ok += 1
+                except Exception as e:  # noqa: BLE001
+                    why = str(e)
+            if ok:
+                info.append({"name": _app_name(n), "count": ok, "cpu": round(cpu, 1), "mem": _fmt_mem(mem)})
+            if why and not ok:
+                fails.append(f"{_app_name(n)} ({why})")
+        s["paused"], s["paused_info"], s["pause_fail"] = done, info, fails
+        if info:
+            cpu = sum(i["cpu"] for i in info)
+            s["paused_text"] = f"pausou {_join([i['name'] for i in info])} (−{cpu:.1f}% de CPU)".replace(".", ",")
+        if fails:
+            s["notes"].append("não pausou " + _join(fails))
+        log.info("modo jogo: pausou %s; falhou %s", info, fails)
+
+    def _resume(self, s: dict) -> list[str]:
+        """Retoma o que o Modo Jogo pausou (só o MESMO processo: confere a hora em que ele abriu)."""
+        import psutil
+        back = []
+        for e in s.get("paused") or []:
+            try:
+                pr = psutil.Process(e["pid"])
+                if abs(pr.create_time() - e["ct"]) > 1:
+                    continue                            # é outro programa que pegou o mesmo número
+                suspend.resume(e["pid"])
+                nm = _app_name(e["name"])
+                if nm not in back:
+                    back.append(nm)
+            except psutil.NoSuchProcess:
+                continue
+            except Exception as ex:  # noqa: BLE001
+                log.warning("modo jogo: não retomou %s (%s): %s", e["name"], e["pid"], ex)
+        s["paused"] = []
+        if back:
+            log.info("modo jogo: retomou %s", back)
+        return back
+
+    def _apps_view(self) -> dict:
+        import psutil
+        now = time.monotonic()
+        if now - self._apps_cache[0] > 5:
+            groups: dict[str, dict] = {}
+            for pr in psutil.process_iter(["name", "exe", "memory_info"]):
+                try:
+                    n = (pr.info["name"] or "").lower()
+                    exe = pr.info["exe"] or ""
+                    if not n.endswith(".exe") or not exe:      # sem caminho = de outra conta/do sistema
+                        continue
+                    g = groups.setdefault(n, {"exe": n, "count": 0, "mem": 0, "path": exe})
+                    g["count"] += 1
+                    g["mem"] += pr.info["memory_info"].rss if pr.info["memory_info"] else 0
+                except (psutil.Error, AttributeError):
+                    continue
+            self._apps_cache = (now, list(groups.values()))
+        running = {g["exe"]: g for g in self._apps_cache[1]}
+        picks = [x.lower() for x in self.cfg.get("pause", [])]
+        paused_now = {i["name"].lower() + ".exe": i for i in (self.session or {}).get("paused_info", [])} \
+            if self.session and self.session.get("paused") else {}
+        picked = []
+        for exe in picks:
+            g = running.get(exe)
+            picked.append({"exe": exe, "name": _app_name(exe), "running": bool(g),
+                           "info": f"aberto · {g['count']} processo{'s' if g['count'] != 1 else ''} · {_fmt_mem(g['mem'])}"
+                           if g else "fechado agora",
+                           "paused": exe in paused_now, "warn": suspend.WARN.get(exe, "")})
+        options = []
+        for g in sorted(running.values(), key=lambda g: -g["mem"]):
+            if g["exe"] in picks or suspend.blocked(g["exe"], g["path"]) or self._family_block(g["exe"]):
+                continue
+            options.append({"exe": g["exe"], "label": f"{_app_name(g['exe'])} · {_fmt_mem(g['mem'])}"})
+        sess = self.session or {}
+        return {"picked": picked, "options": options[:60],
+                "now": [{"name": i["name"], "text": f"{i['count']} processo{'s' if i['count'] != 1 else ''}, "
+                         f"{str(i['cpu']).replace('.', ',')}% de CPU, {i['mem']} parados"}
+                        for i in sess.get("paused_info", [])] if sess.get("paused") else [],
+                "fails": sess.get("pause_fail", []) if sess else [],
+                "early": bool(sess and not sess.get("paused") and "antes do fim" in sess.get("paused_text", ""))}
+
+    def tray_items(self) -> list[tuple]:
+        if not (self.session and self.session.get("paused")):
+            return []
+        names = _join([i["name"] for i in self.session["paused_info"]])
+        return [(f"Retomar {names} agora", lambda: self.registry.set_setting(self.id, "resume_now", True), False)]
+
     # ------------------------------------------------------------ tela
     def status(self):
         if not self.running:
             return "Desligado", "off"
         if self.session:
             mins = int((time.time() - self.session["since"]) // 60)
-            what = ", ".join(self.session["notes"]) or "nada para trocar"
+            parts = list(self.session["notes"])
+            if self.session["paused_text"]:
+                parts.insert(0, self.session["paused_text"])
+            what = " · ".join(parts) or "nada para trocar"
             return f"Jogando {self.session['name']} há {mins} min · {what}", "ok"
         if self.last:
             return f"Esperando um jogo · {self.last}", "ok"
@@ -263,6 +430,7 @@ class GameMode(Module):
             {"key": "profile", "label": "Perfil de áudio ao jogar", "type": "select", "value": cur, "options": opts},
             {"key": "overlay", "label": "Ligar o Overlay de FPS", "type": "bool", "value": self._opt("overlay", True)},
             {"key": "clips", "label": "Ligar os Clipes (gravar)", "type": "bool", "value": self._opt("clips", False)},
+            {"key": "apps", "label": "Pausar durante o jogo", "type": "apps", "value": self._apps_view()},
             {"key": "games", "label": "Jogos", "type": "games", "value": games,
              "profiles": [{"value": "default", "label": "Igual ao de cima"}] + opts},
         ]
@@ -286,6 +454,31 @@ class GameMode(Module):
                 if v not in ("", "default") and not any(p["id"] == v for p in self._profiles()):
                     raise ValueError("Esse perfil não existe mais")
                 g["profile"] = v
+        elif key == "app_add":
+            exe = str(value or "").lower()
+            if not exe.endswith(".exe"):
+                raise ValueError("Programa inválido")
+            why = suspend.blocked(exe) or self._family_block(exe)
+            if why:
+                raise ValueError(f"Não dá para pausar {_app_name(exe)}: {why}")
+            picks = self.cfg.setdefault("pause", [])
+            if exe not in picks:
+                if len(picks) >= 20:
+                    raise ValueError("No máximo 20 programas")
+                picks.append(exe)
+            self._apps_cache = (0.0, [])
+        elif key == "app_remove":
+            exe = str(value or "").lower()
+            self.cfg["pause"] = [x for x in self.cfg.get("pause", []) if x != exe]
+            self._apps_cache = (0.0, [])
+        elif key == "resume_now":
+            with self._locks():
+                if self.session and self.session["paused"]:
+                    back = self._resume(self.session)
+                    self.session["paused_text"] = f"retomou {_join(back)} antes do fim" if back else ""
+                    if self.cfg.get("pending"):
+                        self.cfg["pending"]["paused"] = []
+                        self.config.flush()
         elif key == "forget":
             k = str(value)
             if self.session and self.session["key"] == k:
