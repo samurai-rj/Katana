@@ -75,6 +75,20 @@
         <div><b>Mostrar esta janela ao abrir</b><small>Quando você abre o Katana pelo atalho.</small></div>
         <span class="switch"><input type="checkbox" id="set-open"><i></i></span>
       </label>
+      <label class="row">
+        <div><b>Compartilhar clipes por link</b><small>Mostra o botão "Link" nos clipes. Só sai do PC o clipe em que você
+          clicar, e o link some sozinho no prazo abaixo.</small></div>
+        <span class="switch"><input type="checkbox" id="share-on"><i></i></span>
+      </label>
+      <div class="row share-row" id="share-opts">
+        <div>
+          <div class="share-set">
+            <label>Os links somem em <select id="share-days"><option value="1">1 dia</option><option value="3">3 dias</option>
+              <option value="7">7 dias</option></select></label>
+            <a href="#" id="share-terms">Termos de uso</a>
+          </div>
+        </div>
+      </div>
       <div class="row">
         <div><b>Pasta de dados</b><small id="data-path">—</small></div>
         <div class="btns">
@@ -98,15 +112,15 @@
         <li><b>Nada de mágica.</b> Só faz o que dá para medir e mostrar.</li>
         <li><b>Tudo volta atrás.</b> Desligou o módulo, o PC fica como era.</li>
         <li><b>Sem administrador</b> para as ferramentas do dia a dia.</li>
-        <li><b>Nada sai do seu PC.</b> Sem conta, sem coleta de dados.</li>
+        <li><b>Nada sai do seu PC sem você pedir.</b> Sem conta, sem coleta de dados. Só vai para a internet o clipe que você compartilhar por link.</li>
       </ul>
       <h2 class="soon-title">Em breve</h2>
       <ul class="soon-list">
         <li>
-          <span class="soon-tag">EM ESTUDO</span>
-          <b>Compartilhar clipes por link.</b> Mandar um clipe para a internet direto do Katana e receber um link para
-          colar no Discord ou no WhatsApp, sem subir em outro site. Vai ser opcional: só sai do seu PC o clipe que
-          você escolher compartilhar.
+          <span class="soon-tag dev">EM TESTE</span>
+          <b>Compartilhar clipes por link.</b> Um clique manda uma cópia leve do clipe e devolve um link que toca
+          dentro do Discord. Os links somem sozinhos em até 7 dias. É opcional: só sai do seu PC o clipe que você
+          compartilhar. Enquanto isso, o botão <b>Discord</b> nos clipes já copia o vídeo para colar direto.
         </li>
       </ul>
       <p class="links">
@@ -121,7 +135,7 @@
   <div class="player-box">
     <div class="player-top"><b id="player-title"></b><button class="btn icon" id="player-close" title="Fechar (Esc)">✕</button></div>
     <video id="player-video" controls></video>
-    <div class="player-foot"><span id="player-info"></span><span class="ed-sp"></span><button class="btn small discord" id="player-discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Copiar para o Discord</button><button class="btn small" id="player-edit">✂ Editar</button><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
+    <div class="player-foot"><span id="player-info"></span><span class="ed-sp"></span><button class="btn small share" id="player-share" hidden title="Manda uma cópia leve para o servidor de links e copia o link">Compartilhar link</button><button class="btn small discord" id="player-discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Copiar para o Discord</button><button class="btn small" id="player-edit">✂ Editar</button><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
   </div>
 </div>
 

@@ -237,6 +237,14 @@ def driver(app: kapp.App) -> None:
                   isinstance(r, dict) and r.get("size", 1e9) <= kshare.LIMIT and copied == [r.get("path")]
                   and Path(r["path"]).exists() and mp4s[0].exists(), r)
             check("botão 'Copiar para o Discord' no player", js(app, "!!document.querySelector('#player-discord')"))
+            info = js_call(app, "window.pywebview.api.share_info()")
+            check("links: vem ligado, sem endereço de servidor na tela e nada é enviado sem clicar",
+                  isinstance(info, dict) and info["on"] and "server" not in info and "links" not in info
+                  and not info["agreed"] and not js(app, "!!document.querySelector('#share-server')"), info)
+            off = js_call(app, "window.pywebview.api.share_set('on', false)")
+            check("links: desligar esconde o botão Link", isinstance(off, dict) and not off["on"]
+                  and js(app, "document.querySelector('#player-share').hidden"), off)
+            js_call(app, "window.pywebview.api.share_set('on', true)")
         js_call(app, "window.pywebview.api.set_module_setting('clips', 'fps', '30')")
         check("trocar para 30 fps recomeça a gravação", wait(lambda: cl.video.alive and cl.video.buffered > 1, 8))
         wait(lambda: len(cl.video.segs) >= 3, 6)

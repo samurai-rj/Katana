@@ -15,6 +15,10 @@ DEFAULTS: dict = {
         "first_run": True,
     },
     "modules": {},               # id -> {"enabled": bool, ...configurações do módulo}
+    # links de clipes (clips/cloud.py): ligado, prazo, aceite dos termos, número aleatório desta instalação
+    # e os links criados (com a senha de apagar de cada um)
+    "share": {"enabled": True, "server": "https://katana-clips.katana-clips.workers.dev", "days": 7, "agreed": False,
+              "install": "", "links": []},
 }
 
 

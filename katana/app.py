@@ -70,8 +70,11 @@ class Api:
 
     # ---- biblioteca de clipes (funciona com o módulo Clipes desligado: é só a pasta)
     def list_clips(self) -> dict:
-        from .modules.clips import library
-        return {"clips": library.list_clips(), "folder": str(paths.CLIPS), "rev": library.rev()}
+        from .modules.clips import cloud, library
+        clips = library.list_clips()
+        if cloud.server(self._app.config):
+            cloud.mark(self._app.config, clips)         # "link" nos clipes que já estão no ar
+        return {"clips": clips, "folder": str(paths.CLIPS), "rev": library.rev()}
 
     def clip_thumb(self, name: str) -> str:
         from .modules.clips import library
@@ -121,8 +124,38 @@ class Api:
         return share.for_discord(name)
 
     def share_progress(self) -> dict:
-        from .modules.clips import share
-        return dict(share.progress)
+        from .modules.clips import cloud, share
+        if cloud.progress["busy"] and cloud.progress["stage"] == "Enviando":
+            return {"busy": True, "stage": "Enviando", "pct": cloud.progress["pct"]}
+        return {**share.progress, "stage": "Preparando"}
+
+    # ---- links (só quando você clica em "Compartilhar link"; servidor em Configurações)
+    def share_info(self) -> dict:
+        from .modules.clips import cloud
+        c = cloud.cfg(self._app.config)
+        on = bool(cloud.server(self._app.config))
+        return {"on": on, "terms": cloud.server(self._app.config) + "/termos" if on else "", "days": c["days"],
+                "agreed": c["agreed"]}
+
+    def share_set(self, key: str, value) -> dict:
+        from .modules.clips import cloud
+        c = cloud.cfg(self._app.config)
+        if key == "on":
+            c["enabled"] = bool(value)
+        elif key == "days" and int(value) in cloud.DAYS:
+            c["days"] = int(value)
+        elif key == "agreed":
+            c["agreed"] = bool(value)
+        else:
+            raise ValueError(key)
+        self._app.config.save()
+        return self.share_info()
+
+    def clip_share(self, name: str) -> dict:
+        from .modules.clips import cloud
+        r = cloud.share_clip(self._app.config, name)
+        cloud.copy_text(r["url"])
+        return r
 
     def hide(self) -> None:
         self._app.hide()

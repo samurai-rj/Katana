@@ -438,3 +438,14 @@ input[type=range]::-webkit-slider-thumb {
 .btn.discord { border-color: #3d4270; color: #c9cdfb; }
 .btn.discord:hover:not(:disabled) { background: #1d2040; border-color: #5865f2; color: #fff; }
 .btn.discord:disabled { opacity: .75; cursor: progress; }
+
+/* Compartilhar link */
+.btn.share { border-color: #2d4a39; color: #bfe8cc; white-space: nowrap; }
+.btn.share:hover:not(:disabled) { background: #13241a; border-color: var(--green); color: #fff; }
+.btn.share.has { background: #13241a; border-color: var(--green); color: #fff; }
+.btn.share:disabled { opacity: .75; cursor: progress; }
+.share-set { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; color: var(--dim); }
+.share-set select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2);
+  color: var(--text); font: inherit; }
+.share-set a { margin-left: auto; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--red); }
+.share-row > div { flex: 1; }

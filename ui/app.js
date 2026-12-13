@@ -27,6 +27,7 @@ $$("#nav button").forEach((b) =>
     $$("#nav button").forEach((x) => x.classList.toggle("on", x === b));
     $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + b.dataset.page));
     if (b.dataset.page === "library") loadLibrary();
+    if (b.dataset.page === "settings" || b.dataset.page === "library") loadShare();
   })
 );
 
@@ -786,6 +787,7 @@ function clipCard(c) {
     <div class="body"><div class="name"></div><div class="meta"></div><div class="tracks"></div></div>
     <div class="acts">
       <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
+      <button class="btn small share" data-act="share" title="Manda uma cópia leve para o servidor de links e copia o link">Link</button>
       <button class="btn small discord" data-act="discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Discord</button>
       <span class="ed-sp"></span>
       <button class="btn icon" data-act="rename" title="Renomear">✎</button>
@@ -803,6 +805,8 @@ function clipCard(c) {
     s.textContent = t;
     tr.appendChild(s);
   }
+  if (!SHARE.on) $("[data-act=share]", el).remove();
+  else shareLabel(c, $("[data-act=share]", el));
   const th = $(".thumb", el);
   const key = c.name + "|" + c.size + "|" + c.mtime;
   if (LIB.thumbs.has(key)) th.style.backgroundImage = `url(${LIB.thumbs.get(key)})`;
@@ -822,7 +826,8 @@ function renderLibrary() {
   $("#lib-empty").hidden = LIB.list.length > 0;
   const total = LIB.list.reduce((a, c) => a + c.size, 0);
   $("#lib-sum").textContent = LIB.list.length
-    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} · só neste PC, nada é enviado para a internet.`
+    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} · ` +
+      (SHARE.on ? "ficam neste PC; só vai para a internet o que você compartilhar por link." : "só neste PC, nada é enviado para a internet.")
     : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
 }
 
@@ -834,6 +839,7 @@ $("#lib-grid").addEventListener("click", async (e) => {
   const act = b.dataset.act;
   if (act === "edit") return openEditor(c);
   if (act === "discord") return copyForDiscord(c, b);
+  if (act === "share") return shareClip(c, b);
   let arg = null;
   if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
   if (act === "rename") {
@@ -860,6 +866,7 @@ function openPlayer(c) {
     (c.tracks.length > 1 ? ` · tocando a faixa "${c.tracks[0]}"` : "");
   const v = $("#player-video");
   v.src = c.url;
+  shareLabel(c, $("#player-share"));
   $("#player").hidden = false;
   v.play().catch(() => {});
 }
@@ -875,6 +882,92 @@ $("#player-close").addEventListener("click", closePlayer);
 $("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
 $("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
 $("#player-discord").addEventListener("click", (e) => { if (playing) copyForDiscord(playing, e.currentTarget); });
+$("#player-share").addEventListener("click", (e) => { if (playing) shareClip(playing, e.currentTarget); });
+
+// ------------------------------------------------------------ links (servidor em Configurações)
+let SHARE = { on: false, terms: "", days: 7, agreed: false };
+async function loadShare() {
+  try {
+    applyShare(await api().share_info());
+  } catch (e) { /* sem servidor: nada */ }
+}
+function shareLabel(c, btn) {
+  const player = btn.id === "player-share";
+  btn.textContent = c.link ? "Copiar link" : player ? "Compartilhar link" : "Link";
+  btn.classList.toggle("has", !!c.link);
+  btn.title = c.link ? `Já está no ar: ${c.link}` : "Manda uma cópia leve para o servidor de links e copia o link";
+}
+function applyShare(s) {
+  const before = SHARE.on;
+  SHARE = s;
+  $("#share-on").checked = s.on;
+  $("#share-opts").hidden = !s.on;
+  $("#share-days").value = String(s.days);
+  $("#player-share").hidden = !s.on;
+  if (before !== s.on && LIB.loaded) renderLibrary();
+}
+$("#share-on").addEventListener("change", async (e) => {
+  try { applyShare(await api().share_set("on", e.target.checked)); } catch (err) { toast(errText(err)); }
+});
+$("#share-days").addEventListener("change", async (e) => {
+  try { applyShare(await api().share_set("days", Number(e.target.value))); } catch (err) { toast(errText(err)); }
+});
+$("#share-terms").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (SHARE.terms) api().open_url(SHARE.terms);
+});
+
+let shareBusy = false;
+async function shareClip(c, btn) {
+  if (shareBusy || discordBusy) return toast("Espere a cópia que está sendo preparada terminar");
+  if (!SHARE.agreed) {
+    const ok = confirm(
+      "Compartilhar por link\n\n" +
+      `Uma cópia leve do clipe (até 20 MB) vai para o servidor de links, e quem tiver o link pode assistir por ${SHARE.days === 1 ? "1 dia" : SHARE.days + " dias"}. ` +
+      "Depois disso o vídeo é apagado sozinho.\n\n" +
+      "É proibido compartilhar: conteúdo ilegal, nudez ou conteúdo sexual, violência real, ódio ou assédio, " +
+      "e o que não é seu. Qualquer pessoa pode denunciar um clipe, e o que quebrar as regras é apagado.\n\n" +
+      `Termos completos: ${SHARE.terms}\n\nConcordo com os termos e quero compartilhar?`);
+    if (!ok) return;
+    applyShare(await api().share_set("agreed", true));
+  }
+  if (c.link) {                                 // já está no ar: só copia de novo, não manda outra vez
+    try {
+      const r = await api().clip_share(c.name);
+      toast(`Link copiado! Cole no Discord (Ctrl+V) · ${fmtLeft(r.expires)}`);
+    } catch (e) { toast(errText(e)); }
+    return;
+  }
+  shareBusy = true;
+  btn.disabled = true;
+  btn.textContent = "Preparando…";
+  const timer = setInterval(async () => {
+    try {
+      const p = await api().share_progress();
+      if (p.busy) btn.textContent = `${p.stage} ${Math.round(p.pct)}%`;
+    } catch (e) { /* ignora */ }
+  }, 400);
+  try {
+    const r = await api().clip_share(c.name);
+    c.link = r.url;
+    toast(`Link copiado! Cole no Discord (Ctrl+V) · ${fmtLeft(r.expires)}`);
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    clearInterval(timer);
+    btn.disabled = false;
+    shareBusy = false;
+    // o mesmo clipe pode estar no card e no player: os dois viram "Copiar link"
+    for (const x of LIB.list) if (x.name === c.name) x.link = c.link;
+    if (playing && playing.name === c.name) { playing.link = c.link; shareLabel(playing, $("#player-share")); }
+    $$(".clip").forEach((el) => { const s = $("[data-act=share]", el); const x = LIB.list.find((y) => y.name === el.dataset.name);
+      if (s && x) shareLabel(x, s); });
+  }
+}
+function fmtLeft(t) {
+  const h = Math.max(0, (t - Date.now() / 1000) / 3600);
+  return h < 24 ? `some em ${Math.max(1, Math.round(h))} h` : `some em ${Math.round(h / 24)} ${Math.round(h / 24) === 1 ? "dia" : "dias"}`;
+}
 
 // Cópia leve (até 20 MB) que vai para a área de transferência como arquivo. Nada sai do PC aqui.
 let discordBusy = false;
