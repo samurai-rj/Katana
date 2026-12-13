@@ -334,6 +334,9 @@ def _endpoint_loop(ring: "Ring", loopback: bool) -> None:
 
 
 BATCH = 0.04       # leitores dormem 40 ms entre leituras: pegam ~4 pacotes de 10 ms por vez (menos CPU)
+# ...mas SÓ na captura do dispositivo inteiro (PC e mic), que guarda 200 ms. A captura por PROGRAMA (jogo, Discord,
+# "outros") guarda só ~30 ms, seja qual for o pedido: dormir 40 ms ali fazia o Windows descartar 1 pacote de 10 ms
+# a cada leitura, sem avisar (25% do som sumia e virava "cortes"). Lá a leitura acompanha cada pacote.
 
 
 def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
@@ -343,8 +346,7 @@ def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
         while not stop.is_set():
             x, t_end = cap.read(100)
             if x is not None:
-                ring.put(x, t_end)
-                stop.wait(BATCH)
+                ring.put(x, t_end)            # sem pausa aqui: ver BATCH
             elif time.monotonic() - ring.last > 0.3:
                 ring.fill_gap()
     except Exception as e:  # noqa: BLE001
@@ -455,8 +457,7 @@ def _mix_reader(cap, stop: threading.Event) -> None:
         while not stop.is_set():
             x, t_end = cap.read(100)
             if x is not None:
-                others.add(x, t_end)
-                stop.wait(BATCH)
+                others.add(x, t_end)          # sem pausa aqui: ver BATCH
     except Exception:  # noqa: BLE001
         pass                                  # o programa fechou: só para esta captura
     finally:
