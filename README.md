@@ -4,9 +4,9 @@
 
 ## ⬇️ Baixar
 
-Pegue o **`Katana-Setup-v0.6.0.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Depois de instalado, o próprio Katana avisa quando sai versão nova: um clique em **Atualizar** baixa o instalador oficial daqui, confere o SHA-256, fecha, atualiza e abre de novo.
+Pegue o **`Katana-Setup-v0.6.1.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Depois de instalado, o próprio Katana avisa quando sai versão nova: um clique em **Atualizar** baixa o instalador oficial daqui, confere o SHA-256, fecha, atualiza e abre de novo.
 
-Prefere sem instalar? Pegue o **`Katana-v0.6.0-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
+Prefere sem instalar? Pegue o **`Katana-v0.6.1-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
 
 > Se o Windows mostrar "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**. Acontece com todo programa novo sem certificado pago; o código está todo aqui e o SHA-256 de cada arquivo está no Release.
 
