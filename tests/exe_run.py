@@ -81,7 +81,8 @@ bad = "Traceback" in log or "não ligou" in log
 check("sem erro no log", not bad)
 if bad:
     print("---- log ----\n" + log[-3000:])
-if h:
+if h and not os.environ.get("KATANA_SEM_PRINT"):      # o print pega a área da tela: pule se tiver algo seu por cima
+    OUT.mkdir(parents=True, exist_ok=True)
     win32gui.ShowWindow(h, win32con.SW_RESTORE)
     time.sleep(0.8)
     l, t, r, b = win32gui.GetClientRect(h)
