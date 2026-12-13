@@ -217,9 +217,11 @@ def driver(app: kapp.App) -> None:
         check("Clipes liga (gravação + som + atalho)", cl.running and cl.video.alive and cl.audio.alive and cl._hid,
               f"rodando={cl.running} video={cl.video.alive} som={cl.audio.alive} atalho={cl._hid} erro={cl.error!r}")
         check("status 'Gravando'", wait(lambda: "Gravando" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
-        bar = wait(lambda: (lambda t: "Gravando" in t and "F" in t and t)(js(app, "document.querySelector('#rec').textContent") or ""), 4)
-        check("barra do topo mostra 'Gravando', o atalho e o botão Salvar agora",
-              bar and js(app, "document.querySelectorAll('#rec kbd').length >= 2 && !document.querySelector('#rec-save').hidden"), bar)
+        bar = wait(lambda: (lambda t: "Clipando agora" in t and t)(js(app, "document.querySelector('#rec').textContent") or ""), 4)
+        check("barra do topo: 'Clipando agora' com os atalhos do clipe e da gravação longa",
+              bar and js(app, "document.querySelectorAll('#hk-chips kbd').length >= 4 && !document.querySelector('#rec-save').hidden"
+                             " && !document.querySelector('#rec-long').hidden"), bar)
+        check("gravação longa tem atalho próprio (registrado)", cl._rec_hid is not None, cl.rec_combo)
         r = js_call(app, f"window.pywebview.api.set_module_setting('replay', 'hotkey', '{cl.combo}')")
         check("recusa atalho que já é do outro módulo (Clipes)", str(r).startswith("ERR") and "Clipes" in str(r)
               and rp.combo == "ctrl+shift+f7", r)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
 import time
@@ -81,7 +82,16 @@ class Api:
         clips = library.list_clips()
         if cloud.server(self._app.config):
             cloud.mark(self._app.config, clips)         # "link" nos clipes que já estão no ar
-        return {"clips": clips, "folder": str(paths.CLIPS), "rev": library.rev()}
+        try:
+            du = shutil.disk_usage(paths.CLIPS if paths.CLIPS.exists() else paths.CLIPS.parent)
+            disk = {"total": du.total, "free": du.free}
+        except OSError:
+            disk = None
+        return {"clips": clips, "folder": str(paths.CLIPS), "rev": library.rev(), "disk": disk}
+
+    def game_info(self, exe: str) -> dict:
+        from .core import gameinfo
+        return gameinfo.info(str(exe or ""))
 
     def clip_thumb(self, name: str) -> str:
         from .modules.clips import library

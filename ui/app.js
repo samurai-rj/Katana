@@ -171,7 +171,7 @@ function keyName(code) {
 const MOD_CODES = ["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"];
 let hkActive = null;   // { el, mid, stop }
 
-function hkStart(el, mid) {
+function hkStart(el, mid, key = "hotkey") {
   if (hkActive) hkActive.stop(false);
   const btn = $(".hk", el);
   const old = btn.textContent;
@@ -192,7 +192,7 @@ function hkStart(el, mid) {
     if (!k) { $(".hk-tip", el).textContent = "Essa tecla não pode ser usada como atalho. Tente outra."; return; }
     stop(true);
     try {
-      render(await api().set_module_setting(mid, "hotkey", [...mods, k].join("+")));
+      render(await api().set_module_setting(mid, key, [...mods, k].join("+")));
       toast("Atalho trocado");
     } catch (err) {
       btn.textContent = old;
@@ -296,7 +296,7 @@ function makeField(mid, f) {
   } else if (f.type === "hotkey") {
     el.innerHTML = `<span class="lab"></span><button class="hk" type="button"></button>
       <small class="hk-tip">Clique para trocar</small><small class="hk-warn" hidden></small>`;
-    $(".hk", el).addEventListener("click", (e) => { e.preventDefault(); if (!hkActive) hkStart(el, mid); });
+    $(".hk", el).addEventListener("click", (e) => { e.preventDefault(); if (!hkActive) hkStart(el, mid, f.key); });
   } else if (f.type === "duration") {
     el.innerHTML = `<span class="lab"></span><b class="val"></b>
       <div class="dur-presets"></div>
@@ -727,6 +727,7 @@ LIVE.clips = function (box, d) {
 };
 
 function live(data) {
+  if (data.clips) liveNow(data.clips);
   for (const [id, d] of Object.entries(data)) {
     const c = cards.get(id);
     if (!c || !LIVE[id]) continue;
@@ -795,9 +796,12 @@ function renderModules(list, cats) {
 }
 
 
-// ------------------------------------------------------------ biblioteca de clipes
-const LIB = { rev: null, loaded: false, list: [], thumbs: new Map(), filter: "all", q: "" };
-const fmtDur = (s) => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// ------------------------------------------------------------ biblioteca de clipes (galeria)
+const LIB = { rev: null, loaded: false, list: [], thumbs: new Map(), view: { type: "kind", v: "all" }, q: "", sort: "new",
+  disk: null };
+const GAMEICON = {};                     // nome do jogo -> ícone (vem do jogo aberto na barra do topo)
+const fmtDur = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
 const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : b < 1e6 ? "menos de 1 MB" : Math.round(b / 1e6) + " MB");
 const fmtHM = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 function fmtDay(t) {
@@ -809,8 +813,30 @@ function fmtDay(t) {
   return s[0].toUpperCase() + s.slice(1);
 }
 const fmtDate = (t) => `${fmtDay(t)}, ${fmtHM(t)}`;
+function fmtAgo(t) {
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  if (m < 1) return "agora";
+  if (m < 60) return `há ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `há ${h} ${h === 1 ? "hora" : "horas"}`;
+  const d = Math.round(h / 24);
+  return d < 30 ? `há ${d} ${d === 1 ? "dia" : "dias"}` : new Date(t * 1000).toLocaleDateString("pt-BR");
+}
 const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const quality = (c) => (c.h ? `${c.h}p${c.fps ? c.fps : ""}` : "");
+const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " e " + xs[xs.length - 1]);
+const KINDS = [["all", "Tudo"], ["clip", "Clipes"], ["rec", "Gravações"], ["edit", "Editados"], ["link", "Com link"]];
+const KIND_LABEL = { rec: "Gravação", edit: "Editado" };
+const GICO = {
+  all: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3"/></svg>',
+  rec: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="M8.5 8.5L20 18M8.5 15.5L20 6"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  game: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 8h10a4 4 0 0 1 4 4v1.5a3 3 0 0 1-5.3 1.9L14.5 14h-5l-1.2 1.4A3 3 0 0 1 3 13.5V12a4 4 0 0 1 4-4z"/><path d="M7.5 11v3M6 12.5h3"/></svg>',
+  discord: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.3 5.3A16.6 16.6 0 0 0 15.2 4l-.5 1a15.4 15.4 0 0 0-5.4 0L8.8 4a16.6 16.6 0 0 0-4.1 1.3C2.1 9.2 1.4 13 1.7 16.8a16.8 16.8 0 0 0 5 2.5l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.7 16.7 0 0 0 5-2.5c.4-4.4-.7-8.2-3-11.5zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+};
 
 // notify: veio de um clipe novo salvo pelo atalho → avisa com "Ver"
 async function loadLibrary(notify = false) {
@@ -821,6 +847,7 @@ async function loadLibrary(notify = false) {
     LIB.loaded = true;
     LIB.rev = r.rev;
     LIB.list = r.clips;
+    LIB.disk = r.disk || null;
     renderLibrary();
     if (playing) {                                   // o clipe aberto pode ter mudado (nome, link)
       const now = LIB.list.find((x) => x.name === playing.name);
@@ -828,7 +855,8 @@ async function loadLibrary(notify = false) {
     }
     if (notify && !first) {
       const fresh = LIB.list.filter((c) => !before.has(c.name)).sort((a, b) => b.mtime - a.mtime)[0];
-      if (fresh) toast(`Clipe salvo: ${fresh.title}`, { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
+      if (fresh) toast(`${fresh.kind === "rec" ? "Gravação salva" : "Clipe salvo"}: ${fresh.title}`,
+        { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
     }
   } catch (e) {
     toast(errText(e));
@@ -841,18 +869,48 @@ function clipCard(c) {
   el.dataset.name = c.name;
   el.tabIndex = 0;
   el.innerHTML = `
-    <div class="thumb"><span class="play"></span><span class="lk" hidden>Link no ar</span><span class="dur"></span></div>
-    <div class="body"><div class="name"></div><div class="meta"></div></div>`;
+    <div class="thumb"><span class="play"></span><span class="kind" hidden></span><span class="lk" hidden>Link no ar</span><span class="dur"></span></div>
+    <div class="body"><div class="name"></div><div class="meta"></div></div>
+    <div class="foot"><button class="cf-main" type="button"></button><span class="sp"></span>
+      <button class="cf-ico" type="button" data-act="discord" title="Copiar para o Discord (Ctrl+V na conversa)">${GICO.discord}</button>
+      <button class="cf-ico" type="button" data-act="reveal" title="Mostrar na pasta">${GICO.folder}</button></div>`;
   $(".dur", el).textContent = fmtDur(c.dur);
   $(".name", el).textContent = c.title;
   $(".name", el).title = c.title;
-  $(".meta", el).textContent = [fmtHM(c.mtime), fmtSize(c.size), quality(c)].filter(Boolean).join(" · ");
+  const meta = $(".meta", el);
+  if (c.game) {
+    const g = document.createElement("span");
+    g.className = "g";
+    g.innerHTML = GAMEICON[c.game] ? `<img alt="" src="${GAMEICON[c.game]}">` : GICO.game;
+    g.append(c.game);
+    meta.append(g);
+  }
+  for (const t of [fmtSize(c.size), fmtAgo(c.mtime)]) {
+    const s = document.createElement("span");
+    s.textContent = t;
+    meta.append(s);
+  }
+  meta.title = [fmtDate(c.mtime), quality(c), c.tracks.length > 1 ? `${c.tracks.length} faixas de som` : ""].filter(Boolean).join(" · ");
+  const kd = $(".kind", el);
+  kd.hidden = !KIND_LABEL[c.kind];
+  kd.textContent = KIND_LABEL[c.kind] || "";
+  kd.className = "kind " + (c.kind || "");
   const lk = $(".lk", el);
   lk.hidden = !(SHARE.on && c.link);
   if (c.link) lk.title = `${c.link} · ${fmtLeft(c.link_expires)}`;
+  const main = $(".cf-main", el);
+  if (SHARE.on) {
+    main.dataset.act = "share";
+    main.innerHTML = GICO.link + `<span>${c.link ? "Copiar link" : "Criar link"}</span>`;
+    main.classList.toggle("has", !!c.link);
+  } else {
+    main.dataset.act = "discord";
+    main.innerHTML = GICO.discord + "<span>Copiar para o Discord</span>";
+    $('[data-act="discord"].cf-ico', el).remove();
+  }
   const th = $(".thumb", el);
   const key = c.name + "|" + c.size + "|" + c.mtime;
-  if (LIB.thumbs.has(key)) th.style.backgroundImage = `url(${LIB.thumbs.get(key)})`;
+  if (LIB.thumbs.has(key)) th.style.backgroundImage = `url("${LIB.thumbs.get(key)}")`;
   else
     api().clip_thumb(c.name).then((u) => {
       LIB.thumbs.set(key, u);
@@ -861,57 +919,141 @@ function clipCard(c) {
   return el;
 }
 
+function inView(c, v = LIB.view) {
+  if (v.type === "game") return c.game === v.v;
+  if (v.v === "link") return !!c.link;
+  return v.v === "all" || (c.kind || "clip") === v.v;
+}
+
+function navBtn(label, count, ico, on, onClick) {
+  const b = document.createElement("button");
+  b.className = "gal-item" + (on ? " on" : "");
+  b.innerHTML = `<i></i><span class="t"></span><span class="n"></span>`;
+  if (ico.startsWith("data:")) { const im = document.createElement("img"); im.src = ico; im.alt = ""; $("i", b).append(im); }
+  else $("i", b).innerHTML = ico;
+  $(".t", b).textContent = label;
+  $(".n", b).textContent = count;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function renderSide() {
+  const nav = $("#gal-nav"), gnav = $("#gal-games");
+  nav.innerHTML = gnav.innerHTML = "";
+  for (const [k, label] of KINDS) {
+    const n = LIB.list.filter((c) => inView(c, { type: "kind", v: k })).length;
+    if (k === "link" && !(SHARE.on && n)) continue;
+    if ((k === "rec" || k === "edit") && !n) continue;
+    nav.append(navBtn(label, n, GICO[k], LIB.view.type === "kind" && LIB.view.v === k,
+      () => { LIB.view = { type: "kind", v: k }; renderLibrary(); }));
+  }
+  const games = new Map();
+  for (const c of LIB.list) if (c.game) games.set(c.game, (games.get(c.game) || 0) + 1);
+  const gs = [...games.entries()].sort((a, b) => b[1] - a[1]);
+  $("#gal-games-h").hidden = !gs.length;
+  for (const [g, n] of gs)
+    gnav.append(navBtn(g, n, GAMEICON[g] || GICO.game, LIB.view.type === "game" && LIB.view.v === g,
+      () => { LIB.view = { type: "game", v: g }; renderLibrary(); }));
+  const total = LIB.list.reduce((a, c) => a + c.size, 0);
+  const d = LIB.disk;
+  $("#disk-bar").style.width = d && d.total ? Math.min(100, ((d.total - d.free) / d.total) * 100) + "%" : "0%";
+  $("#disk-bar").classList.toggle("low", !!d && d.free < 10e9);
+  $("#lib-sum").textContent = LIB.list.length
+    ? `${fmtSize(total)} em ${LIB.list.length} ${LIB.list.length === 1 ? "arquivo" : "arquivos"}` +
+      (d ? ` · ${fmtSize(d.free)} livres no disco` : "")
+    : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
+}
+
 function renderLibrary() {
   const grid = $("#lib-grid");
   grid.innerHTML = "";
+  if (LIB.view.type === "game" && !LIB.list.some((c) => c.game === LIB.view.v)) LIB.view = { type: "kind", v: "all" };
+  if (LIB.view.v === "link" && !(SHARE.on && LIB.list.some((c) => c.link))) LIB.view = { type: "kind", v: "all" };
+  renderSide();
   const q = fold(LIB.q.trim());
-  const withLink = LIB.list.filter((c) => c.link).length;
-  $("#lib-filter").hidden = !(SHARE.on && withLink);
-  if (!withLink && LIB.filter === "link") LIB.filter = "all";
-  $$("#lib-filter .chip").forEach((b) => b.classList.toggle("on", b.dataset.f === LIB.filter));
+  const by = { new: (a, b) => b.mtime - a.mtime, old: (a, b) => a.mtime - b.mtime, big: (a, b) => b.size - a.size,
+    long: (a, b) => b.dur - a.dur }[LIB.sort] || ((a, b) => b.mtime - a.mtime);
   const shown = LIB.list
-    .filter((c) => (LIB.filter === "link" ? !!c.link : true))
-    .filter((c) => !q || fold(c.title).includes(q))
-    .sort((a, b) => b.mtime - a.mtime);
+    .filter((c) => inView(c))
+    .filter((c) => !q || fold(c.title).includes(q) || fold(c.game || "").includes(q))
+    .sort(by);
   LIB.shown = shown;                       // a ordem da tela: anterior/próximo no clipe aberto
-  let day = null, box = null;
+  $("#gal-title").textContent = LIB.view.type === "game" ? LIB.view.v : (KINDS.find((k) => k[0] === LIB.view.v) || KINDS[0])[1];
+  $("#gal-count").textContent = `${shown.length} ${shown.length === 1 ? "item" : "itens"}`;
+  const byDay = LIB.sort === "new" || LIB.sort === "old";
+  let day = null, box = null, head = null, dayGames = null;
+  const closeDay = () => { if (head && dayGames.size) $("span", head).textContent = andList([...dayGames]); };
   for (const c of shown) {
-    const d = fmtDay(c.mtime);
-    if (d !== day) {
+    const d = byDay ? fmtDay(c.mtime) : "";
+    if (!box || d !== day) {
+      closeDay();
       day = d;
-      const h = document.createElement("div");
-      h.className = "day";
-      h.textContent = d;
+      dayGames = new Set();
       box = document.createElement("div");
       box.className = "lib-grid";
-      grid.append(h, box);
+      if (byDay) {
+        head = document.createElement("div");
+        head.className = "day";
+        head.innerHTML = "<b></b><span></span>";
+        $("b", head).textContent = d;
+        grid.append(head);
+      } else head = null;
+      grid.append(box);
     }
+    if (c.game) dayGames.add(c.game);
     box.appendChild(clipCard(c));
   }
+  closeDay();
   $("#lib-empty").hidden = LIB.list.length > 0;
   $("#lib-none").hidden = !LIB.list.length || shown.length > 0;
-  $("#lib-folder").hidden = !LIB.list.length;
-  const total = LIB.list.reduce((a, c) => a + c.size, 0);
-  $("#lib-sum").textContent = LIB.list.length
-    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} neste PC` +
-      (SHARE.on && withLink ? ` · ${withLink} com link no ar` : "")
-    : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
+  $(".gal-tools").hidden = !LIB.list.length;
 }
 
 $("#lib-grid").addEventListener("click", (e) => {
   const el = e.target.closest(".clip");
   const c = el && LIB.list.find((x) => x.name === el.dataset.name);
-  if (c) openPlayer(c);
+  if (!c) return;
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    e.stopPropagation();
+    if (act.dataset.act === "share") shareClip(c, act);
+    else if (act.dataset.act === "discord") copyForDiscord(c, act);
+    else if (act.dataset.act === "reveal") api().clip_action(c.name, "reveal").catch((err) => toast(errText(err)));
+    return;
+  }
+  openPlayer(c);
 });
 $("#lib-grid").addEventListener("keydown", (e) => {
-  if (e.key !== "Enter") return;
+  if (e.key !== "Enter" || e.target.closest("[data-act]")) return;
   const el = e.target.closest(".clip");
   const c = el && LIB.list.find((x) => x.name === el.dataset.name);
   if (c) openPlayer(c);
 });
 $("#lib-folder").addEventListener("click", () => api().clip_action("", "folder"));
-$$("#lib-filter .chip").forEach((b) => b.addEventListener("click", () => { LIB.filter = b.dataset.f; renderLibrary(); }));
+$("#lib-sort").addEventListener("change", (e) => { LIB.sort = e.target.value; renderLibrary(); });
 $("#lib-search").addEventListener("input", (e) => { LIB.q = e.target.value; if (LIB.loaded) renderLibrary(); });
+
+// ------------------------------------------------------------ pergunta (no lugar do confirm do navegador)
+function ask(title, text, buttons) {
+  return new Promise((resolve) => {
+    const box = $("#dlg"), row = $("#dlg-btns");
+    $("#dlg-title").textContent = title;
+    $("#dlg-text").textContent = text;
+    row.innerHTML = "";
+    const done = (v) => { box.hidden = true; document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); } };
+    for (const b of buttons) {
+      const el = document.createElement("button");
+      el.className = "btn " + (b.cls || "");
+      el.textContent = b.label;
+      el.addEventListener("click", () => done(b.value));
+      row.append(el);
+    }
+    document.addEventListener("keydown", onKey, true);
+    box.hidden = false;
+    $(".btn", row).focus();
+  });
+}
 
 // ------------------------------------------------------------ clipe aberto: ver e editar na mesma tela
 // O vídeo grande no centro, a linha do tempo com régua e zoom embaixo, os detalhes à direita. Arrastar as bordas
@@ -1281,6 +1423,7 @@ $("#ed-export").addEventListener("click", async () => {
   const v = edV(), a = edA();
   v.pause(); a.pause();
   ED.busy = true;
+  const orig = playing;
   const btn = $("#ed-export");
   btn.disabled = true;
   btn.textContent = "Salvando…";
@@ -1290,20 +1433,10 @@ $("#ed-export").addEventListener("click", async () => {
   const timer = setInterval(async () => {
     try { const p = await api().edit_progress(); $("i", bar).style.width = p.pct + "%"; } catch (e) { /* ignora */ }
   }, 300);
+  let out = null;
   try {
-    const out = await api().edit_export(ED.info.name, ED.a, ED.b, [...ED.on], $("#ed-title").value);
+    out = await api().edit_export(ED.info.name, ED.a, ED.b, [...ED.on], $("#ed-title").value);
     $("i", bar).style.width = "100%";
-    toast(`Clipe editado salvo: ${out}`);
-    // volta para o clipe inteiro, com todas as faixas: o editado já está na biblioteca
-    ED.a = 0;
-    ED.b = ED.info.dur;
-    ED.on = new Set(ED.info.tracks.map((t) => t.idx));
-    edTracks();
-    edPreview();
-    edDirty();
-    edDraw();
-    await loadLibrary();
-    if (playing) paintPlayer(playing);
   } catch (e) {
     toast(errText(e));
   } finally {
@@ -1313,6 +1446,22 @@ $("#ed-export").addEventListener("click", async () => {
     btn.disabled = false;
     btn.textContent = "Salvar clipe editado";
   }
+  if (!out) return;
+  await loadLibrary();
+  const fresh = LIB.list.find((x) => x.name === out);
+  if (fresh) openPlayer(fresh);            // a tela passa a mostrar o clipe cortado
+  if (!orig) return;
+  const what = await ask("Clipe editado salvo",
+    `"${fresh ? fresh.title : out}" está aberto agora. O que fazer com o original, "${orig.title}"?`,
+    [{ label: "Manter o original", value: "keep" }, { label: "Apagar o original", value: "delete", cls: "danger-solid" }]);
+  if (what !== "delete") return toast("Clipe editado salvo. O original continua na biblioteca");
+  try {
+    await api().clip_action(orig.name, "delete");
+    toast("Original enviado para a Lixeira (dá para recuperar de lá)");
+  } catch (e) {
+    toast(errText(e));
+  }
+  await loadLibrary();
 });
 
 document.addEventListener("keydown", (e) => {
@@ -1320,7 +1469,8 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && openId && !hkActive) setOpen(null);
     return;
   }
-  if (e.target.matches && e.target.matches("input[type=text], textarea")) return;
+  if (!$("#dlg").hidden) return;                  // pergunta aberta: as teclas são dela
+  if (e.target.matches && e.target.matches("input[type=text], input[type=search], textarea, select")) return;
   const k = e.key.toLowerCase();
   if (e.key === "Escape") closePlayer();
   else if (e.key === " ") { e.preventDefault(); edToggle(); }
@@ -1436,7 +1586,7 @@ let discordBusy = false;
 async function copyForDiscord(c, btn) {
   if (discordBusy) return toast("Já tem uma cópia sendo preparada; espere terminar");
   discordBusy = true;
-  const label = btn.textContent;
+  const label = btn.innerHTML;             // o botão pode ter ícone: volta igualzinho no fim
   btn.disabled = true;
   btn.textContent = "Preparando…";
   const timer = setInterval(async () => {
@@ -1452,43 +1602,96 @@ async function copyForDiscord(c, btn) {
     toast(errText(e));
   } finally {
     clearInterval(timer);
-    btn.textContent = label;
+    btn.innerHTML = label;
     btn.disabled = false;
     discordBusy = false;
   }
 }
-// ------------------------------------------------------------ barra do topo: o que o Katana está fazendo
+// ------------------------------------------------------------ barra do topo: o jogo de agora e os atalhos
+const NOW = { on: false, level: "off", status: "", game: { exe: "", name: "", icon: "" }, rec: 0, asked: "" };
+const keysHtml = (t) => t.split(" + ").map((k) => `<kbd>${k.replace(/[<&]/g, "")}</kbd>`).join("");
+function fmtClock(s) { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
+
+function paintNow() {
+  const pill = $("#rec"), sub = $("#now-sub"), text = $("#rec-text"), ico = $("#now-icon");
+  const g = NOW.game;
+  ico.hidden = !(NOW.on && g.icon);
+  if (g.icon) ico.src = g.icon;
+  $("#now-art").style.setProperty("--art", NOW.on && g.icon ? `url("${g.icon}")` : "none");
+  pill.classList.toggle("has-game", NOW.on && !!g.name);
+  if (!NOW.on) return;
+  const busy = !/^Gravando|^Gravação longa rodando|^Salvo às/.test(NOW.status);
+  if (NOW.rec > 0) { sub.textContent = "Gravando agora"; pill.className = "now rec-long" + (g.name ? " has-game" : ""); }
+  else { sub.textContent = "Clipando agora"; pill.className = "now " + (NOW.level === "warn" ? "warn" : "on") + (g.name ? " has-game" : ""); }
+  text.textContent = busy ? NOW.status : g.name || "Tela inteira";
+  text.title = NOW.status;
+  const long = $("#rec-long");
+  long.classList.toggle("on", NOW.rec > 0);
+  long.disabled = NOW.rec < 0;
+  $("#hk-rec-lbl").textContent = NOW.rec > 0 ? `● ${fmtClock(NOW.rec)} · terminar` : NOW.rec < 0 ? "Salvando…" : "Gravação longa";
+}
+
 function renderRec(st) {
   const m = st.modules.find((x) => x.id === "clips");
   const pill = $("#rec"), text = $("#rec-text");
-  $("#rec-save").hidden = $("#rec-on").hidden = true;
-  if (!m || !m.ready) { pill.className = "rec off"; text.textContent = "Clipes não disponível"; return; }
+  $("#rec-on").hidden = true;
+  $("#hk-chips").hidden = true;
+  $("#now-sub").textContent = "Clipes";
+  NOW.on = false;
+  if (!m || !m.ready) { pill.className = "now off"; text.textContent = "Clipes não disponível"; return paintNow(); }
   const f = (k) => (m.settings || []).find((x) => x.key === k);
-  const hk = f("hotkey"), dur = (m.settings || []).find((x) => x.type === "duration");
+  const hk = f("hotkey"), rhk = f("rec_hotkey"), dur = (m.settings || []).find((x) => x.type === "duration");
   if (!m.running) {
-    pill.className = "rec " + (m.level === "error" ? "error" : "off");
-    text.textContent = m.level === "error" ? m.status : "Gravação de clipes desligada";
+    pill.className = "now " + (m.level === "error" ? "error" : "off");
+    text.textContent = m.level === "error" ? m.status : "Gravação desligada";
     $("#rec-on").hidden = false;
-    return;
+    NOW.rec = 0;
+    return paintNow();
   }
-  pill.className = "rec " + (m.level === "warn" ? "warn" : "on");
-  if (m.status.startsWith("Gravando") && hk && dur) {
-    text.innerHTML = "<b>Gravando</b> <span>aperte</span> " +
-      hk.text.split(" + ").map((k) => `<kbd>${k.replace(/[<&]/g, "")}</kbd>`).join("") +
-      ` <span>para salvar os últimos ${secsLabel(dur.value)}</span>`;
-  } else {
-    text.textContent = m.status;
-  }
-  $("#rec-save").hidden = false;
+  NOW.on = true;
+  NOW.level = m.level;
+  NOW.status = m.status;
+  $("#hk-chips").hidden = false;
+  $("#hk-clip").innerHTML = hk ? keysHtml(hk.text) : "";
+  $("#hk-clip-lbl").textContent = dur ? `Clipe ${secsLabel(dur.value)}` : "Clipe";
+  $("#hk-rec").innerHTML = rhk ? keysHtml(rhk.text) : "";
   $("#lib-empty-how").innerHTML = hk
     ? `Durante o jogo, aperte <b>${hk.text.replace(/[<&]/g, "")}</b>: os últimos minutos viram um clipe e ele aparece aqui.`
     : $("#lib-empty-how").innerHTML;
+  paintNow();
 }
+
+// a cada instante (com a janela aberta): o jogo de agora e o relógio da gravação longa
+function liveNow(d) {
+  NOW.rec = d.rec || 0;
+  const exe = d.game || "";
+  if (exe !== NOW.game.exe && exe !== NOW.asked) {
+    NOW.asked = exe;
+    if (!exe) NOW.game = { exe: "", name: "", icon: "" };
+    else api().game_info(exe).then((g) => {
+      if (NOW.asked !== exe) return;
+      NOW.game = g;
+      const had = GAMEICON[g.name];
+      if (g.name && g.icon) GAMEICON[g.name] = g.icon;
+      if (!had && g.icon && LIB.loaded) renderLibrary();
+      paintNow();
+    }).catch(() => {});
+  }
+  paintNow();
+}
+
 $("#rec-save").addEventListener("click", async (e) => {
   const b = e.currentTarget;
   b.disabled = true;
   try { render(await api().set_module_setting("clips", "save_now", true)); } catch (err) { toast(errText(err)); }
   finally { b.disabled = false; }
+});
+$("#rec-long").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try { render(await api().set_module_setting("clips", "rec_toggle", true)); } catch (err) { toast(errText(err)); }
+  finally { b.disabled = NOW.rec < 0; }
 });
 $("#rec-on").addEventListener("click", async (e) => {
   const b = e.currentTarget;

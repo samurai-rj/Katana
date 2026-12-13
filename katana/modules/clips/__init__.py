@@ -10,14 +10,17 @@ import time
 import winsound
 from datetime import datetime
 
-from ...core import audiohub, notify, paths
+from ...core import audiohub, gameinfo, notify, paths
 from ...core.hotkeys import CHOICES, hotkeys, label
+from ...core.hotkeys import normalize as hotkeys_normalize
 from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
+from .longrec import LongRec
 from .recorder import VideoRing, build_clip
 
 log = logging.getLogger("katana.clips")
 
 DEFAULT_HK = "ctrl+alt+f9"       # o Replay de Áudio usa Ctrl+Alt+F10
+DEFAULT_REC_HK = "ctrl+alt+f8"   # gravação longa: aperta para começar, aperta de novo para terminar
 QUALITIES = {"alta": "Alta (arquivo maior)", "media": "Média", "leve": "Leve (arquivo menor)"}
 
 
@@ -64,6 +67,8 @@ class Clips(Module):
         self.last_at = 0.0
         self.restarts = 0
         self._vlock = threading.Lock()      # reiniciar a gravação: um de cada vez (ajuste x vigia)
+        self.rec = LongRec(self)
+        self._rec_hid: int | None = None
 
     # ------------------------------------------------------------ config
     def _get(self, key, default):
@@ -76,6 +81,19 @@ class Clips(Module):
     @property
     def combo(self) -> str:
         return self._get("hotkey", DEFAULT_HK)
+
+    @property
+    def rec_combo(self) -> str:
+        return self._get("rec_hotkey", DEFAULT_REC_HK)
+
+    def _register_rec(self) -> None:
+        """O atalho da gravação longa. Se outro programa já usa, os Clipes funcionam assim mesmo (avisa)."""
+        try:
+            self._rec_hid = hotkeys.register(self.rec_combo, self.rec.toggle)
+        except RuntimeError:
+            self._rec_hid = None
+            notify.show(f"{label(self.rec_combo)} já é de outro programa: escolha outro atalho para a gravação longa "
+                        "em Ferramentas → Clipes.")
 
     def _register(self) -> int:
         try:
@@ -98,8 +116,8 @@ class Clips(Module):
 
     def _join(self) -> None:
         mic = self._get("mic", "") if self._get("with_mic", True) else None
-        self.audio = audiohub.pool.join(self.id, keep=self.secs + 4, mic=mic, games=True,
-                                        notify=self.notify_changed)
+        keep = max(self.secs + 4, 45) if self.rec.active else self.secs + 4   # folga para os pedaços da gravação longa
+        self.audio = audiohub.pool.join(self.id, keep=keep, mic=mic, games=True, notify=self.notify_changed)
 
     def _send_keep(self) -> None:
         """A gravação guarda um pouco mais do que o tempo do clipe (o atalho pode chegar no meio de um pedaço)."""
@@ -135,6 +153,7 @@ class Clips(Module):
             self._start_video()
             self.video.set_keep(self.secs + 2)
             self._join()
+            self._register_rec()
         except Exception:
             self.video.stop()
             audiohub.pool.leave(self.id)
@@ -145,10 +164,14 @@ class Clips(Module):
         threading.Thread(target=self._watchdog, name="clips-watch", daemon=True).start()
 
     def stop(self) -> None:
+        self.rec.finish_now()                  # gravação longa em andamento: salva antes de desligar
         self._stopping = True
         if self._hid is not None:
             hotkeys.unregister(self._hid)
             self._hid = None
+        if self._rec_hid is not None:
+            hotkeys.unregister(self._rec_hid)
+            self._rec_hid = None
         with self._vlock:
             self.video.stop()
         audiohub.pool.leave(self.id)
@@ -230,7 +253,8 @@ class Clips(Module):
             while out.exists():
                 out = paths.CLIPS / f"{base} ({k}).mp4"
                 k += 1
-            dur = build_clip(segs, t_end, audio, out)
+            game = gameinfo.nice_name(self.audio.game)
+            dur = build_clip(segs, t_end, audio, out, {"kind": "clip", "game": game} if game else {"kind": "clip"})
             self.last_file, self.last_at, self.save_error = str(out), time.time(), ""
             log.info("clipe salvo: %s (%.1f s)", out.name, dur)
             if self._get("beep", True):
@@ -258,6 +282,12 @@ class Clips(Module):
             return "Desligado", "off"
         if not self.video.alive:
             return "Reabrindo a gravação…", "warn"
+        if self.rec.saving:
+            return "Salvando a gravação longa…", "ok"
+        if self.rec.active:
+            return f"Gravação longa rodando · {label(self.rec_combo)} termina", "ok"
+        if self.rec.error:
+            return self.rec.error, "warn"
         if self.saving:
             return "Salvando o clipe…", "ok"
         if self.save_error:
@@ -274,7 +304,8 @@ class Clips(Module):
             return None
         stale = time.monotonic() - self.audio.lv_at > 1.0
         with_mic = bool(self._get("with_mic", True))
-        return {"buf": self.video.buffered, "secs": self.secs,
+        return {"buf": self.video.buffered, "secs": self.secs, "game": self.audio.game,
+                "rec": round(self.rec.secs, 1) if self.rec.active else (-1 if self.rec.saving else 0),
                 "pc": -120.0 if stale else self.audio.lv["pc"],
                 "mic": -120.0 if stale or not with_mic else self.audio.lv["mic"],
                 "with_mic": with_mic, "saving": self.saving}
@@ -297,6 +328,7 @@ class Clips(Module):
         return [
             duration_field(self.secs, note=self._cost_note()),
             hotkey_field(self.combo),
+            {**hotkey_field(self.rec_combo), "key": "rec_hotkey", "label": "Gravação longa (começa e termina)"},
             {"key": "quality", "label": "Qualidade", "type": "select", "value": self._get("quality", "alta"),
              "options": [{"value": k, "label": v} for k, v in QUALITIES.items()]},
             {"key": "fps", "label": "Quadros por segundo", "type": "select", "value": str(self._get("fps", 60)),
@@ -318,12 +350,26 @@ class Clips(Module):
             if self.running:
                 self._send_keep()
         elif key == "hotkey":
+            if hotkeys_normalize(value) == self.rec_combo:
+                raise ValueError("Esse atalho já é o da gravação longa. Escolha outro.")
             _, self._hid = change_hotkey(self, value, self.save, self.combo, self._hid)
+        elif key == "rec_hotkey":
+            if hotkeys_normalize(value) == self.combo:
+                raise ValueError("Esse atalho já é o de salvar o clipe. Escolha outro.")
+            hk = self.cfg.get("hotkey")
+            _, self._rec_hid = change_hotkey(self, value, self.rec.toggle, self.rec_combo, self._rec_hid)
+            self.cfg["rec_hotkey"] = self.cfg.pop("hotkey")         # change_hotkey grava em "hotkey"
+            if hk is not None:
+                self.cfg["hotkey"] = hk
+            self.config.save()
+        elif key == "rec_toggle":
+            self.rec.toggle()
         elif key in ("quality", "fps"):
             if (key == "quality" and value not in QUALITIES) or (key == "fps" and str(value) not in ("30", "60")):
                 raise ValueError(value)
             self.cfg[key] = value if key == "quality" else int(value)
             if self.running:                       # recomeça a gravação com o novo ajuste
+                self.rec.finish_now()              # (uma gravação longa rodando é salva antes)
                 self._start_video()                # (o start fecha a gravação anterior antes)
         elif key in ("with_mic", "beep", "auto_volume"):
             self.cfg[key] = bool(value)

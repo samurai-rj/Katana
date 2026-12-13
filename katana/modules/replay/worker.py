@@ -138,10 +138,18 @@ class MixRing:
         self.lock = threading.Lock()
 
     def resize(self, secs: float) -> None:
+        """Muda o tamanho MANTENDO o som mais recente (antes zerava: ao começar a gravação longa, ou trocar o
+        tempo do clipe, o 'Outros sons' perdia o que já estava guardado)."""
+        n = max(SR, int(SR * secs))
         with self.lock:
-            self.n = max(SR, int(SR * secs))
-            self.buf = np.zeros((self.n, 2), np.int16)
-            self.head = 0
+            if n == self.n:
+                return
+            k = min(self.n, n, self.head)
+            nb = np.zeros((n, 2), np.int16)
+            if k:
+                j = np.arange(self.head - k, self.head)
+                nb[j % n] = self.buf[j % self.n]
+            self.n, self.buf = n, nb
 
     def _prepare(self, end: int) -> None:
         """Zera as posições entre o que já estava preparado e 'end' (o anel dá a volta por cima do antigo)."""
@@ -684,10 +692,15 @@ def auto_gain(x: np.ndarray, most: float = AUTO_MAX) -> tuple[np.ndarray, float]
     return x * g, g
 
 
-def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, auto: bool = True) -> str:
+def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, auto: bool = True,
+           rec: bool = False) -> str:
     """Para os Clipes: faixas SEPARADAS do instante t0 ao t1 (relógio time.time()), na pasta:
     game.wav (só o jogo), discord.wav (só o Discord), other.wav (o resto do PC), mic.wav e mix.wav (tudo junto,
-    a que os players tocam). Sem jogo nem Discord no trecho, other.wav = som do PC inteiro e as outras ficam de fora."""
+    a que os players tocam). Sem jogo nem Discord no trecho, other.wav = som do PC inteiro e as outras ficam de fora.
+
+    rec=True (gravação longa, um pedaço de cada vez): sem volume automático e sem mix, em FLAC de 24 bits (som
+    baixo não perde qualidade e silêncio quase não ocupa), e SEMPRE com todas as faixas (silêncio onde não tinha
+    jogo/Discord), para os pedaços emendarem. Devolve os picos: o volume é decidido no fim, uma vez só."""
     import soundfile as sf
     pc.fill_gap()
     off = time.time() - time.monotonic()
@@ -711,6 +724,17 @@ def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, a
     if smask.any():
         a[smask] = others.span(m0 + LAT, m1 + LAT)[smask]
     m = (mic.span(m0, m1) if (with_mic and mic_name["v"] is not None) else np.zeros((n, 1), np.float32)) * mic_gain
+    if rec:
+        os.makedirs(folder, exist_ok=True)
+        wf = lambda name, x: sf.write(os.path.join(folder, name), np.clip(x, -1, 1), SR, format="FLAC",
+                                      subtype="PCM_24")
+        wf("other.flac", a)
+        wf("game.flac", g)
+        wf("discord.flac", d)
+        if with_mic:
+            wf("mic.flac", m)
+        pk = lambda x: float(np.max(np.abs(x))) if len(x) else 0.0
+        return f"{n / SR:.3f} {int(has_game)} {int(has_discord)} {pk(a + g + d):.6g} {pk(m):.6g}"
     gg = ga = gm = gd = 1.0
     if auto:
         # jogo, Discord e outros sons saem todos do mesmo ponto do Windows: UM ganho para os três, tirado da soma.
@@ -775,6 +799,12 @@ def main() -> None:
                 folder, wm = rest.rsplit(" ", 1)
                 auto = not gain.startswith("=")
                 got = tracks(float(t0), float(t1), float(gain.lstrip("=")), folder, wm == "1", auto)
+                print(f"ok {got}", flush=True)
+            elif parts[0] == "rtracks":
+                # rtracks <t0> <t1> <pasta> <mic 0|1>   (um pedaço da gravação longa)
+                _, t0, t1, rest = line.strip().split(" ", 3)
+                folder, wm = rest.rsplit(" ", 1)
+                got = tracks(float(t0), float(t1), 1.0, folder, wm == "1", auto=False, rec=True)
                 print(f"ok {got}", flush=True)
             elif parts[0] == "quit":
                 break

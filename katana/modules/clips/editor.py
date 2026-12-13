@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 from ...core import paths
 from . import library
-from .recorder import _enc_args, pick_encoder
+from .recorder import _enc_args, pick_encoder, tag
 
 log = logging.getLogger("katana.clips")
 NOWIN = 0x08000000
@@ -150,7 +150,10 @@ def export(name: str, start: float, end: float, tracks: list[int], new_title: st
         cmd += maps + ["-pix_fmt", "yuv420p", *_enc_args(enc, "alta", fps)]
         if keep:
             cmd += ["-c:a", "aac", "-b:a", "192k", *meta_args]
-        cmd += ["-movflags", "+faststart", "-f", "mp4", str(part)]
+        etag = {"kind": "edit", "from": p.name}
+        if meta.get("game"):
+            etag["game"] = meta["game"]
+        cmd += [*tag(etag), "-movflags", "+faststart", "-f", "mp4", str(part)]
         t0 = time.perf_counter()
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", creationflags=NOWIN)

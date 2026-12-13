@@ -33,14 +33,16 @@
 <div id="shell">
   <!-- o que o Katana está fazendo agora -->
   <header id="top">
-    <div id="rec" class="rec off">
-      <i class="rec-dot"></i>
-      <span id="rec-text">Carregando…</span>
+    <div id="rec" class="now off" title="O que a gravação está fazendo agora">
+      <div class="now-art" id="now-art"><img id="now-icon" alt="" hidden><i class="rec-dot"></i></div>
+      <div class="now-txt"><small id="now-sub">Clipes</small><b id="rec-text">Carregando…</b></div>
     </div>
-    <button class="btn small" id="rec-save" hidden title="Salva agora os últimos minutos gravados">Salvar agora</button>
+    <div class="hkc-row" id="hk-chips" hidden>
+      <button class="hkc" id="rec-save" title="Salva agora os últimos minutos gravados"><span class="keys" id="hk-clip"></span><span id="hk-clip-lbl">Clipe</span></button>
+      <button class="hkc" id="rec-long" title="Começa a gravação longa (aperte de novo para terminar)"><span class="keys" id="hk-rec"></span><span id="hk-rec-lbl">Gravação longa</span></button>
+    </div>
     <button class="btn small primary" id="rec-on" hidden>Ligar a gravação</button>
     <span class="sp"></span>
-    <input id="lib-search" type="search" placeholder="Procurar clipe…" spellcheck="false" autocomplete="off">
   </header>
 
   <div id="upd" class="upd" hidden>
@@ -52,24 +54,38 @@
 
   <main>
     <!-- CLIPES (tela inicial) -->
-    <section class="page on" id="page-library">
-      <header class="lib-head">
-        <div>
-          <h1>Seus clipes</h1>
-          <p id="lib-sum">Seus clipes ficam só neste PC.</p>
+    <section class="page on gal" id="page-library">
+      <aside class="gal-side">
+        <div class="gal-h">Galeria</div>
+        <nav class="gal-nav" id="gal-nav"></nav>
+        <div class="gal-sec" id="gal-games-h" hidden>Jogos</div>
+        <nav class="gal-nav" id="gal-games"></nav>
+        <span class="sp"></span>
+        <div class="gal-disk">
+          <div class="gal-sec">Armazenamento</div>
+          <div class="gal-bar"><i id="disk-bar"></i></div>
+          <small id="lib-sum">Seus clipes ficam só neste PC.</small>
+          <button class="btn small wide" id="lib-folder">Abrir pasta dos clipes</button>
         </div>
-        <button class="btn" id="lib-folder">Abrir pasta</button>
-      </header>
-      <div id="lib-filter" class="chips" hidden>
-        <button class="chip on" data-f="all">Todos</button>
-        <button class="chip" data-f="link">Com link</button>
-      </div>
-      <div id="lib-grid" class="lib-days"></div>
-      <div id="lib-none" class="lib-none" hidden>Nenhum clipe com esse nome.</div>
-      <div id="lib-empty" class="lib-empty" hidden>
-        <i data-icon="clips"></i>
-        <b>Nenhum clipe ainda</b>
-        <span id="lib-empty-how">Ligue a gravação em <b>Ferramentas → Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
+      </aside>
+      <div class="gal-main">
+        <div class="gal-tools">
+          <b id="gal-title">Tudo</b>
+          <span id="gal-count"></span>
+          <span class="sp"></span>
+          <select id="lib-sort" title="Ordem">
+            <option value="new">Mais novos</option><option value="old">Mais antigos</option>
+            <option value="big">Maiores</option><option value="long">Mais longos</option>
+          </select>
+          <input id="lib-search" type="search" placeholder="Pesquisar" spellcheck="false" autocomplete="off">
+        </div>
+        <div id="lib-grid" class="lib-days"></div>
+        <div id="lib-none" class="lib-none" hidden>Nada por aqui com esse filtro.</div>
+        <div id="lib-empty" class="lib-empty" hidden>
+          <i data-icon="clips"></i>
+          <b>Nenhum clipe ainda</b>
+          <span id="lib-empty-how">Ligue a gravação em <b>Ferramentas → Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
+        </div>
       </div>
     </section>
 
@@ -256,6 +272,14 @@
 </div>
 
 <div id="scrim" hidden></div>
+
+<div id="dlg" class="dlg" hidden>
+  <div class="dlg-box" role="dialog" aria-modal="true">
+    <b id="dlg-title"></b>
+    <p id="dlg-text"></p>
+    <div class="dlg-btns" id="dlg-btns"></div>
+  </div>
+</div>
 
 <div id="toast" hidden><span id="toast-msg"></span><button class="btn small" id="toast-act" hidden></button></div>
 <script src="app.js"></script>

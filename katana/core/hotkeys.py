@@ -118,6 +118,9 @@ def taken_by(config, me: str, combo: str) -> str:
         c = config.module(mid)
         if c.get("enabled") and c.get("hotkey", dflt) == combo:
             return name
+    c = config.module("clips")
+    if me != "clips" and c.get("enabled") and c.get("rec_hotkey", "ctrl+alt+f8") == combo:
+        return "Clipes (gravação longa)"
     prof = config.module("audio_profiles")
     if prof.get("enabled") and prof.get("hotkeys") and combo.startswith("ctrl+alt+") and combo[9:].isdigit():
         return "Perfis de Áudio (Ctrl + Alt + número)"

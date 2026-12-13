@@ -25,6 +25,7 @@ NOWIN = 0x08000000                     # CREATE_NO_WINDOW
 THUMBS = Path(os.environ.get("KATANA_THUMBS") or paths.CLIPBUF.parent / "thumbs")
 _lock = threading.Lock()
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+META_V = 2                             # muda quando _probe passa a ler coisa nova (refaz o que estava guardado)
 
 
 def _clip(name: str) -> Path:
@@ -47,13 +48,22 @@ def _probe(p: Path) -> dict:
     r = subprocess.run([str(paths.FFMPEG), "-hide_banner", "-i", str(p)], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=20, creationflags=NOWIN)
     err = r.stderr
-    info: dict = {"dur": 0.0, "w": 0, "h": 0, "fps": 0, "tracks": []}
+    info: dict = {"dur": 0.0, "w": 0, "h": 0, "fps": 0, "tracks": [], "v": META_V, "game": "", "kind": ""}
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
     if m:
         info["dur"] = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
     cur = None
     for line in err.splitlines():
         s = line.strip()
+        km = re.match(r"comment\s*:\s*katana:(\{.*\})\s*$", s)
+        if km and not info["kind"]:                # etiqueta que o Katana grava (jogo e tipo)
+            try:
+                tagd = json.loads(km[1])
+                info["game"] = str(tagd.get("game") or "")[:60]
+                info["kind"] = str(tagd.get("kind") or "")[:10]
+            except ValueError:
+                pass
+            continue
         vm = re.match(r"Stream #0:\d+.*?: Video: .*?, (\d{2,5})x(\d{2,5})", s)
         if vm:
             info["w"], info["h"] = int(vm[1]), int(vm[2])
@@ -70,6 +80,9 @@ def _probe(p: Path) -> dict:
             if val and not val.lower().startswith(("soundhandler", "iso media")):
                 cur["name"] = val
     info["tracks"] = [t["name"] for t in info["tracks"]]
+    if not info["kind"]:                           # clipes de antes da etiqueta: pelo nome
+        st = p.stem.lower()
+        info["kind"] = "edit" if "(editado)" in st else "rec" if st.startswith("gravação") else "clip"
     return info
 
 
@@ -79,7 +92,9 @@ def _meta(p: Path) -> dict:
     f = THUMBS / f"{k}.json"
     if f.exists():
         try:
-            return json.loads(f.read_text(encoding="utf-8"))
+            got = json.loads(f.read_text(encoding="utf-8"))
+            if got.get("v") == META_V:
+                return got
         except (OSError, ValueError):
             pass
     info = _probe(p)
