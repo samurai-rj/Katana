@@ -19,6 +19,7 @@ class Tray:
     def __init__(self, app: "App") -> None:
         self.app = app
         self.icon = pystray.Icon("katana", brand.icon(64), "Katana", pystray.Menu(self._items))
+        self._ready = threading.Event()     # o ícone já está perto do relógio (antes disso o Windows recusa avisos)
 
     def _items(self):
         yield pystray.MenuItem("Abrir Katana", lambda: self.app.show(), default=True)
@@ -70,15 +71,26 @@ class Tray:
             pass
 
     def notify(self, text: str) -> None:
-        try:
-            self.icon.notify(text, "Katana")
-        except Exception:
-            log.debug("notificação falhou", exc_info=True)
+        """Mostra um aviso perto do relógio. Se o ícone ainda não apareceu (Katana acabou de abrir), espera ele."""
+        def go():
+            if not self._ready.wait(15):
+                log.info("aviso não mostrado (ícone da bandeja não apareceu): %s", text)
+                return
+            try:
+                self.icon.notify(text, "Katana")
+            except Exception:
+                log.debug("notificação falhou", exc_info=True)
+
+        if self._ready.is_set():
+            go()
+        else:
+            threading.Thread(target=go, name="tray-notify", daemon=True).start()
 
     def start(self) -> None:
         def setup(icon):
             icon.visible = True
             self.refresh()
+            self._ready.set()
         threading.Thread(target=self.icon.run, args=(setup,), name="tray", daemon=True).start()
 
     def stop(self) -> None:
