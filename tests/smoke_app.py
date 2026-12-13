@@ -398,6 +398,26 @@ def driver(app: kapp.App) -> None:
         gmm = app.registry.modules["game_mode"]
         gcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Modo Jogo')"
         check("Modo Jogo com ícone próprio", js(app, f"{gcard}.querySelector('.mod-ico').innerHTML.includes('M8 10.5v3')"))
+        # programa aberto DEPOIS de abrir as opções aparece na lista sozinho (sem fechar e abrir o Katana)
+        import psutil as _ps
+        from types import SimpleNamespace as _NS
+        _real_iter = _ps.process_iter
+
+        class _Fake:
+            info = {"name": "katana_teste_novo.exe", "exe": r"C:\Teste\katana_teste_novo.exe", "memory_info": _NS(rss=9_000_000_000)}
+
+        js(app, f"{gcard}.querySelector('.mod-more').click()")
+        has = f"[...{gcard}.querySelectorAll('.ap-add option')].some(o => o.value === 'katana_teste_novo.exe')"
+        before = js(app, has)
+        _ps.process_iter = lambda *a, **k: [*_real_iter(*a, **k), _Fake()]
+        try:
+            appeared = wait(lambda: js(app, has), 9)
+        finally:
+            _ps.process_iter = _real_iter
+        gone = wait(lambda: not js(app, has), 9)
+        js(app, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
+        check("Modo Jogo: programa aberto depois entra na lista sozinho, e sai quando fecha", not before and appeared and gone,
+              f"antes={before} apareceu={appeared} sumiu={gone}")
         js_call(app, "window.pywebview.api.set_module('game_mode', true)")
         check("Modo Jogo liga e espera um jogo", gmm.running and
               wait(lambda: js(app, f"{gcard}.querySelector('.st').textContent") == "Esperando um jogo em tela cheia", 3))

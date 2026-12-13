@@ -82,7 +82,18 @@ function setOpen(id) {
     if (on) $(".drw-scroll", c.el).scrollTop = 0;
   }
   $("#scrim").hidden = !id;
+  // Modo Jogo aberto: a lista "Escolha um programa aberto" acompanha o que você abrir ou fechar
+  clearInterval(appsTimer);
+  appsTimer = null;
+  if (id === "game_mode") {
+    const tick = async () => {
+      try { if (openId === "game_mode") render(await api().apps_refresh()); } catch (e) { /* ignora */ }
+    };
+    tick();
+    appsTimer = setInterval(tick, 3000);
+  }
 }
+let appsTimer = null;
 $("#scrim").addEventListener("click", () => setOpen(null));
 
 function makeCard(m) {
@@ -428,6 +439,7 @@ function updateApps(el, f) {
     list.appendChild(row);
   }
   const sel = $(".ap-add select", el);
+  if (document.activeElement === sel) { delete el.dataset.sig; return; }   // lista aberta: não mexe agora
   const keep = sel.value;
   sel.innerHTML = '<option value="">Escolha um programa aberto…</option>';
   for (const o of v.options) {

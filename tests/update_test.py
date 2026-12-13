@@ -31,29 +31,53 @@ def check(name, cond, detail=""):
 
 FILES: dict[str, bytes] = {}
 REL: dict = {}
+API_DOWN = {"code": 0}          # 403 = API do GitHub com limite estourado
 
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def do_GET(self):
+    def _body(self):
         if self.path == "/latest":
-            body = json.dumps(REL).encode()
-        elif self.path.startswith("/dl/") and self.path[4:] in FILES:
-            body = FILES[self.path[4:]]
-        else:
-            self.send_response(404); self.end_headers(); return
-        self.send_response(200)
+            if API_DOWN["code"]:
+                return API_DOWN["code"], b'{"message": "API rate limit exceeded"}'
+            return 200, json.dumps(REL).encode()
+        if self.path.startswith("/dl/") and self.path[4:] in FILES:
+            return 200, FILES[self.path[4:]]
+        if self.path == "/web/latest":                       # página pública: redireciona para a tag
+            return 302, None
+        if self.path.startswith("/web/tag/"):
+            return 200, b"<html>release</html>"
+        if self.path.startswith("/web/download/"):
+            name = self.path.rsplit("/", 1)[1]
+            if name in FILES and self.path.split("/")[3] == REL.get("tag_name"):
+                return 200, FILES[name]
+        return 404, b""
+
+    def _send(self, head: bool):
+        code, body = self._body()
+        self.send_response(code)
+        if code == 302:
+            self.send_header("Location", f"/web/tag/{REL['tag_name']}")
+            body = b""
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head:
+            self.wfile.write(body)
+
+    def do_GET(self):
+        self._send(False)
+
+    def do_HEAD(self):
+        self._send(True)
 
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
 os.environ["KATANA_UPDATE_API"] = base + "/latest"
+os.environ["KATANA_UPDATE_WEB"] = base + "/web"
 
 from katana import __version__  # noqa: E402
 from katana.core import updater  # noqa: E402
@@ -142,6 +166,35 @@ try:
     updater.cleanup()
     names = sorted(x.name for x in Path(os.environ["KATANA_UPDATE_DIR"]).glob("*.exe"))
     check("apaga instaladores velhos e guarda o novo", names == [f"Katana-Setup-v{newer}.exe"], names)
+    # API do GitHub com limite estourado (403): usa a página pública de releases
+    for x in Path(os.environ["KATANA_UPDATE_DIR"]).glob("*"):
+        x.unlink()
+    API_DOWN["code"] = 403
+    release(newer, setup)
+    updater.state.update(status="idle")
+    st = updater.check()
+    check("API recusou (limite do GitHub): acha a versão nova pela página de releases",
+          st["status"] == "available" and st["version"] == newer and updater._info["size"] == len(setup)
+          and updater._info["sha"] == hashlib.sha256(setup).hexdigest(), (st["status"], st["error"]))
+    p = updater.download()
+    check("…e baixa conferindo pelo SHA256SUMS", p.read_bytes() == setup)
+    p.unlink()
+    FILES[f"Katana-Setup-v{newer}.exe"] = b"MZ" + os.urandom(1000)
+    updater.state.update(status="available")
+    try:
+        updater.download()
+        check("…e recusa arquivo adulterado também por esse caminho", False)
+    except RuntimeError as e:
+        check("…e recusa arquivo adulterado também por esse caminho", "hash" in str(e))
+    FILES[f"Katana-Setup-v{newer}.exe"] = setup
+    release(__version__, b"MZ mesma versao")
+    updater.state.update(status="idle")
+    check("…e diz 'atualizado' quando a última é a sua", updater.check()["status"] == "uptodate")
+    API_DOWN["code"] = 404
+    updater.state.update(status="idle")
+    st = updater.check()
+    check("outro erro da API (404): não inventa, mostra o erro", st["status"] == "error" and "404" in st["error"], st["error"])
+    API_DOWN["code"] = 0
     srv.shutdown()
     srv.server_close()
     updater.state.update(status="idle")

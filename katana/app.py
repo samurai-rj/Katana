@@ -40,6 +40,13 @@ class Api:
         self._app.registry.set_enabled(mid, bool(on))
         return self._app.state()
 
+    def apps_refresh(self) -> dict:
+        """Opções do Modo Jogo abertas: relê os programas abertos agora (sem gravar nada na configuração)."""
+        m = self._app.registry.modules.get("game_mode")
+        if m is not None:
+            m._apps_cache = (0.0, [])
+        return self._app.state()
+
     def set_module_setting(self, mid: str, key: str, value) -> dict:
         self._app.registry.set_setting(mid, key, value)
         return self._app.state()

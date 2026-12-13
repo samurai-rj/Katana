@@ -5,6 +5,10 @@ Nada é instalado sem você clicar em "Atualizar".
 Segurança: só aceita o instalador da release oficial (github.com/samurai-rj/Katana) cujo SHA-256 bate
 com o que o GitHub informa para o arquivo E com o SHA256SUMS da release. O hash é conferido de novo
 logo antes de abrir o instalador.
+
+Se a API do GitHub recusar (limite de 60 consultas por hora por endereço de internet, comum quando muita
+gente divide o mesmo IP), usa a página pública de releases: descobre a última versão pelo endereço
+/releases/latest e confere o instalador pelo SHA256SUMS da própria release.
 """
 from __future__ import annotations
 
@@ -27,9 +31,11 @@ log = logging.getLogger("katana.update")
 
 REPO = "samurai-rj/Katana"
 API = os.environ.get("KATANA_UPDATE_API") or f"https://api.github.com/repos/{REPO}/releases/latest"
+WEB = os.environ.get("KATANA_UPDATE_WEB") or f"https://github.com/{REPO}/releases"
 DIR = Path(os.environ.get("KATANA_UPDATE_DIR") or Path(os.environ["LOCALAPPDATA"]) / "Katana" / "update")
 EVERY = 6 * 3600            # procura de novo a cada 6 h com o Katana aberto
-FIRST = int(os.environ.get("KATANA_UPDATE_FIRST") or 20)   # e 20 s depois de abrir
+FIRST = int(os.environ.get("KATANA_UPDATE_FIRST") or 5)    # e 5 s depois de abrir
+RETRY = int(os.environ.get("KATANA_UPDATE_RETRY") or 120)  # deu erro (sem internet ainda?): tenta de novo logo
 MAX_SIZE = 400_000_000
 UA = f"Katana/{__version__}"
 
@@ -73,7 +79,13 @@ def check() -> dict:
             return dict(state)
         state.update(status="checking", error="")
     try:
-        rel = json.loads(_get(API).decode("utf-8"))
+        try:
+            rel = json.loads(_get(API).decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 429) and e.code < 500:
+                raise
+            log.info("API do GitHub recusou (%s); usando a página de releases", e.code)
+            return _check_web()
         ver = rel.get("tag_name", "").lstrip("v")
         newer = vtuple(ver) > vtuple(__version__) and not rel.get("draft") and not rel.get("prerelease")
         if not newer:
@@ -98,6 +110,40 @@ def check() -> dict:
     except Exception as e:  # noqa: BLE001
         state.update(status="error", error=_msg(e), checked=time.time())
         log.info("procurar atualização falhou: %s", e)
+    return dict(state)
+
+
+def _check_web() -> dict:
+    """Caminho reserva sem a API: /releases/latest redireciona para a tag da última versão publicada
+    (nunca rascunho nem pré-lançamento). O hash vem do SHA256SUMS da release."""
+    req = urllib.request.Request(WEB + "/latest", headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        final = r.geturl()
+    m = re.search(r"/tag/v?(\d+\.\d+\.\d+)$", final.rstrip("/"))
+    if not m:
+        raise RuntimeError("não deu para descobrir a última versão")
+    ver = m[1]
+    if vtuple(ver) <= vtuple(__version__):
+        state.update(status="uptodate", version=ver, checked=time.time())
+        return dict(state)
+    name = f"Katana-Setup-v{ver}.exe"
+    url = f"{WEB}/download/v{ver}/{name}"
+    listed = _sums(_get(f"{WEB}/download/v{ver}/SHA256SUMS-v{ver}.txt").decode("utf-8")).get(name)
+    if not listed:
+        raise RuntimeError(f"a release v{ver} não tem o instalador com hash conferível")
+    size = 0
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA}), timeout=20) as r:
+            size = int(r.headers.get("Content-Length") or 0)
+    except Exception:  # noqa: BLE001
+        pass                                   # sem tamanho: o download mostra o progresso sem porcentagem exata
+    if size > MAX_SIZE:
+        raise RuntimeError("tamanho do instalador fora do normal")
+    _info.clear()
+    _info.update(name=name, url=url, sha=listed, size=size)
+    state.update(status="available", version=ver, notes="", url=f"{WEB}/tag/v{ver}", size=size, pct=0.0,
+                 checked=time.time())
+    log.info("versão nova disponível: %s (pela página de releases)", ver)
     return dict(state)
 
 
@@ -145,7 +191,7 @@ def download() -> Path:
                     raise RuntimeError("o download passou do tamanho esperado")
                 h.update(chunk)
                 f.write(chunk)
-                state["pct"] = min(99.0, got / _info["size"] * 100)
+                state["pct"] = min(99.0, got / _info["size"] * 100) if _info["size"] else min(95.0, got / 1e6)
         if h.hexdigest() != _info["sha"]:
             raise RuntimeError("o arquivo baixado não bate com o hash da release (apaguei)")
         os.replace(part, final)
@@ -194,7 +240,9 @@ def start(app, auto: callable) -> None:
 
     def loop():
         time.sleep(FIRST)
+        fails = 0
         while not app.quitting:
+            wait = EVERY
             if auto():
                 before = state["status"]
                 check()
@@ -203,7 +251,14 @@ def start(app, auto: callable) -> None:
                     if os.environ.get("KATANA_TEST_UPDATE_INSTALL") == "1":   # só o teste de ponta a ponta
                         app.update_install()
                         return
-            for _ in range(EVERY):
+                elif state["status"] == "error":
+                    fails += 1
+                    if fails <= 5:                  # PC acabou de ligar, internet ainda subindo…
+                        wait = RETRY
+                    app.push()
+                if state["status"] != "error":
+                    fails = 0
+            for _ in range(wait):
                 if app.quitting:
                     return
                 time.sleep(1)
