@@ -32,6 +32,15 @@ QUALITY = {"alta": (21, "40M"), "media": (25, "20M"), "leve": (29, "10M")}   # (
 NOWIN = subprocess.CREATE_NO_WINDOW
 # carimba cada quadro com o relógio do PC (em microssegundos) no instante em que ele é capturado
 STAMP = "settb=AVTB,setpts=RTCTIME"
+# por que o Windows derrubou a captura (códigos do AcquireNextFrame que aparecem no log)
+DXGI_WHY = {
+    0x887A0026: "a tela trocou de modo (jogo entrou/saiu de tela cheia, Alt+Tab, resolução, HDR ou UAC)",
+    0x887A0005: "a placa de vídeo reiniciou ou o driver foi atualizado",
+    0x887A0007: "a placa de vídeo reiniciou (driver travou e voltou)",
+    0x887A0020: "erro interno do driver de vídeo",
+    0x887A0022: "a tela não está disponível (bloqueada, desligada ou tela de senha)",
+    0x80070005: "o Windows bloqueou a captura (tela de senha, UAC ou programa protegido)",
+}
 
 
 @dataclass
@@ -197,8 +206,19 @@ class VideoRing:
 
     @property
     def last_error(self) -> str:
-        lines = [x for x in self.err_tail if "rror" in x or "failed" in x.lower() or "Cannot" in x]
-        return (lines or list(self.err_tail) or ["?"])[-1].strip()
+        """O motivo da queda. O FFmpeg termina com um genérico ("Error during demuxing"); o que interessa é a
+        linha antes, com o código do Windows (ex.: AcquireNextFrame failed: 887a0026), traduzido em português."""
+        tail = list(self.err_tail)
+        for x in reversed(tail):
+            m = re.search(r"AcquireNextFrame failed: (?:0x)?([0-9a-fA-F]+)", x)
+            if m:
+                code = int(m.group(1), 16) & 0xFFFFFFFF
+                why = DXGI_WHY.get(code, "erro do Windows na captura")
+                return f"{why} (código {code:08x})"
+            if "access denied" in x.lower():
+                return "o Windows bloqueou a captura (tela de senha, UAC ou programa protegido)"
+        lines = [x for x in tail if "rror" in x or "failed" in x.lower() or "Cannot" in x]
+        return (lines or tail or ["?"])[-1].strip()
 
     # ------------------------------------------------------------ leitura do FFmpeg
     def _read_err(self, p: subprocess.Popen, run: int) -> None:

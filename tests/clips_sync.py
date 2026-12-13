@@ -179,9 +179,15 @@ parts = r.split()
 audio = audio_list(parts)
 out = TMP / "clip-queda.mp4"
 dur = build_clip(segs, t_end, audio, out)
-vf = video_flashes(out)
+vf_all = video_flashes(out)
+# onde cada gravação começa dentro do clipe. Se a nova começou no MEIO de uma piscada, o 1º quadro dela já é branco
+# e o detector acha que a piscada "começou" ali (atrasada): essa não serve para medir som x imagem
+starts = [sg.t0 - v0 for k, sg in enumerate(segs) if k == 0 or segs[k - 1].run != sg.run]
+vf = [x for x in vf_all if not any(0 <= x - st < 0.05 for st in starts[1:])]
 pcc = audio_clicks(out, [t for _, t in audio].index("Outros sons" if parts[5] == "1" else "Som do PC"))
 d_pc = pair(vf, pcc)
+print(f"  info  gravações começam em {[round(x, 3) for x in starts]} s; piscadas ignoradas (começo no meio): "
+      f"{[round(x, 3) for x in vf_all if x not in vf]}")
 dec = subprocess.run([str(paths.FFMPEG), "-v", "error", "-i", str(out), "-f", "null", "NUL"], capture_output=True, text=True)
 # o "null" do FFmpeg reclama de horários repetidos ao arredondar vídeo de quadros com horário real (aparece em
 # qualquer clipe, com ou sem queda); o que vale é o MP4 ter os horários sempre avançando e decodificar sem erro
@@ -202,7 +208,11 @@ check("queda: o MP4 abre sem erro e os quadros só avançam no tempo", dec.retur
       and mono and len(dts) > 100, f"{len(dts)} quadros {dec_err.strip()[-200:]}")
 
 from katana.modules.clips.recorder import GRACE  # noqa: E402
-time.sleep(14 + GRACE)
+# a rodada antiga só sai de vez depois de ~keep + GRACE pedaços novos (1 por segundo): espera isso, com folga
+end = time.monotonic() + ring.keep + GRACE + 15
+while time.monotonic() < end and any(sg.run == runs[0] for sg in list(ring.segs) + list(ring.retired)):
+    time.sleep(0.5)
+time.sleep(2)
 check("rodada antiga apagada quando sai da lista", not (TMP / "buf" / f"r{runs[0]}").exists() or
       any(sg.run == runs[0] for sg in ring.segs), [d.name for d in (TMP / "buf").iterdir()])
 check("só guarda os últimos ~20 s (pedaços antigos saem da lista)", len(ring.segs) <= ring.keep,
