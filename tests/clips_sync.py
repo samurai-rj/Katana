@@ -78,12 +78,12 @@ def video_flashes(mp4: Path) -> list[float]:
     return out
 
 
-def audio_clicks(mp4: Path, idx: int) -> list[float]:
+def audio_clicks(mp4: Path, idx: int, thr: float = 0.05) -> list[float]:
     r = subprocess.run([str(paths.FFMPEG), "-hide_banner", "-loglevel", "error", "-i", str(mp4), "-map", f"0:a:{idx}",
                         "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], capture_output=True)
     a = np.abs(np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768)
     out, last = [], -10**9
-    for i in np.flatnonzero(a > 0.05):
+    for i in np.flatnonzero(a > thr):
         if i - last > 4800:
             out.append(i / 48000)
         last = i
@@ -132,9 +132,11 @@ for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
     names = [k[1] for k in kinds if k[0] == "audio"]
     vf = video_flashes(out)
     pcc, mcc = audio_clicks(out, names.index("Outros sons" if has_game else "Som do PC")), audio_clicks(out, names.index("Microfone"))
-    gcc = audio_clicks(out, names.index("Jogo")) if has_game else []
+    # o jogo de teste toca 25x mais baixo que os outros sons e, com o ganho único do som do PC, continua mais baixo
+    # no clipe (como a pessoa ouviu): os cliques dele são achados com um limiar menor
+    gcc = audio_clicks(out, names.index("Jogo"), 0.005) if has_game else []
     dcc = audio_clicks(out, names.index("Discord")) if "Discord" in names else []
-    mixc = audio_clicks(out, 0)
+    mixc = audio_clicks(out, 0, 0.005)
     d_pc, d_mic, d_g, d_d = pair(vf, pcc), pair(vf, mcc, 0.5), pair(vf, gcc, 0.25), pair(vf, dcc, 0.75)
     print(f"  info  clipe {n}: pediu {secs} s, saiu {dur:.2f} s em {took:.2f} s · flashes {len(vf)} · "
           f"cliques PC {len(pcc)} · mic {len(mcc)} · jogo {len(gcc)} · tudo junto {len(mixc)} · "
@@ -150,7 +152,14 @@ for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
           f"{len(vf)} flashes")
     check(f"clipe {n}: 'Tudo junto' tem todos os sons", len(mixc) >= (4 if n == 2 else 2) * (len(vf) - 1), f"{len(mixc)} cliques")
     if n == 2:
-        check("clipe 2: jogo baixinho foi levantado e está em todo segundo", len(d_g) >= len(vf) - 1, f"{len(d_g)} cliques")
+        check("clipe 2: jogo baixinho está em todo segundo", len(d_g) >= len(vf) - 1, f"{len(d_g)} cliques")
+        gi, oi = names.index("Jogo"), names.index("Outros sons")
+        pk = lambda i: float(np.abs(np.frombuffer(subprocess.run(
+            [str(paths.FFMPEG), "-v", "error", "-i", str(out), "-map", f"0:a:{i}", "-ac", "1", "-f", "s16le", "-"],
+            capture_output=True).stdout, np.int16)).max()) / 32768
+        ratio = pk(gi) / max(pk(oi), 1e-9)
+        check("clipe 2: jogo continua mais baixo que os outros sons (equilíbrio do PC mantido, ~1/25)",
+              0.02 < ratio < 0.1, f"jogo/outros = {ratio:.3f}")
         check("clipe 2: Discord na faixa própria, em todo segundo", len(d_d) >= len(vf) - 1, f"{len(d_d)} cliques")
         check("clipe 2: jogo e Discord NÃO vazam em 'Outros sons'", len(pcc) <= len(vf) + 1, f"{len(pcc)} cliques")
         check("clipe 2: nada vaza na faixa 'Discord' nem na 'Jogo'", len(dcc) <= len(vf) + 1 and len(gcc) <= len(vf) + 1,

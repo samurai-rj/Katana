@@ -651,7 +651,7 @@ def dump(secs: float, with_mic: bool, mic_gain: float, path: str) -> float:
     n = int(secs * SR)
     a, _ = auto_gain(pc.last_n(n))          # o Replay de Áudio também: som do PC baixo demais sobe
     if with_mic and mic_name["v"] is not None and mic.filled:
-        m, _ = auto_gain(mic.last_n(len(a)))
+        m, _ = auto_gain(mic.last_n(len(a)), MIC_MAX)
         if len(m) < len(a):
             m = np.vstack([np.zeros((len(a) - len(m), 1), np.float32), m])
         a = a + m * mic_gain
@@ -671,14 +671,16 @@ def dump(secs: float, with_mic: bool, mic_gain: float, path: str) -> float:
 AUTO_TARGET = 10 ** (-3 / 20)      # volume automático: o pico do trecho vai para -3 dB...
 AUTO_MAX = 10 ** (40 / 20)         # ...subindo no máximo +40 dB (alguns fones, ex. com Xear, entregam o som
 AUTO_FLOOR = 10 ** (-75 / 20)      #    do PC ~40 dB abaixo do que a pessoa ouve); abaixo de -75 dB é silêncio
+MIC_MAX = 10 ** (20 / 20)          # o mic sobe no máximo +20 dB: fala normal já chega perto disso; mais que isso
+                                   # só levantaria o chiado de fundo de um clipe em que a pessoa não falou
 
 
-def auto_gain(x: np.ndarray) -> tuple[np.ndarray, float]:
+def auto_gain(x: np.ndarray, most: float = AUTO_MAX) -> tuple[np.ndarray, float]:
     """Ganho ÚNICO para o trecho todo (não 'bombeia'): leva o pico a -3 dB. Silêncio fica silêncio."""
     peak = float(np.max(np.abs(x))) if len(x) else 0.0
     if peak < AUTO_FLOOR:
         return x, 1.0
-    g = min(AUTO_TARGET / peak, AUTO_MAX)
+    g = min(AUTO_TARGET / peak, most)
     return x * g, g
 
 
@@ -711,10 +713,13 @@ def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, a
     m = (mic.span(m0, m1) if (with_mic and mic_name["v"] is not None) else np.zeros((n, 1), np.float32)) * mic_gain
     gg = ga = gm = gd = 1.0
     if auto:
-        g, gg = auto_gain(g)
-        a, ga = auto_gain(a)
-        m, gm = auto_gain(m)
-        d, gd = auto_gain(d)
+        # jogo, Discord e outros sons saem todos do mesmo ponto do Windows: UM ganho para os três, tirado da soma.
+        # Assim o equilíbrio entre eles fica o que a pessoa ouviu (antes cada faixa ia sozinha ao máximo: música
+        # baixinha ou um vazamento fraco ficava tão alto quanto o jogo, e o chiado subia até +40 dB)
+        _, gp = auto_gain(a + g + d)
+        a, g, d = a * gp, g * gp, d * gp
+        gg = ga = gd = gp
+        m, gm = auto_gain(m, MIC_MAX)          # o mic é outra fonte: ganho próprio, com teto menor
     mix = a + g + d + m
     peak = float(np.max(np.abs(mix))) if n else 0.0
     if peak > 0.98:
