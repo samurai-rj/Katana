@@ -6,144 +6,208 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<!-- trilho lateral: só o essencial -->
 <aside id="side">
-  <div class="brand">
+  <div class="brand" title="Katana">
     <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
       <path d="M21 43 L35 29 L46.5 18.5 L53.5 11" stroke="#e2e5ea" stroke-width="5.5" stroke-linecap="round" fill="none"/>
       <path d="M51.5 10 L56.5 7.5 L54.5 13.5 Z" fill="#e2e5ea"/>
       <path d="M14.5 37.5 L26.5 49.5" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/>
       <path d="M20 44 L8.5 55.5" stroke="var(--red)" stroke-width="6.5" stroke-linecap="round"/>
     </svg>
-    <div>
-      <b>KATANA</b>
-      <small id="ver">v—</small>
-    </div>
+    <small id="ver">v—</small>
   </div>
 
   <nav id="nav">
-    <button data-page="modules" class="on"><i data-icon="grid"></i>Módulos</button>
-    <button data-page="library"><i data-icon="clips"></i>Clipes</button>
-    <button data-page="settings"><i data-icon="gear"></i>Configurações</button>
-    <button data-page="about"><i data-icon="info"></i>Sobre</button>
+    <button data-page="library" class="on"><i data-icon="clips"></i>Clipes</button>
+    <button data-page="modules"><i data-icon="grid"></i>Ferramentas</button>
+    <button data-page="settings"><i data-icon="gear"></i>Ajustes</button>
   </nav>
 
-  <div id="upd" class="upd" hidden>
-    <b id="upd-title">Versão nova</b>
-    <small id="upd-sub">Novidades e correções</small>
-    <button class="btn small" id="upd-go">Atualizar</button>
-    <a href="#" id="upd-notes">O que mudou</a>
-  </div>
-
   <div class="side-foot">
-    <button id="btn-hide" class="ghost">Esconder na bandeja</button>
-    <button id="btn-quit" class="ghost danger">Sair do Katana</button>
+    <button id="btn-hide" class="rail-btn" title="Esconder na bandeja (o Katana continua rodando perto do relógio)"><i data-icon="tray"></i></button>
+    <button id="btn-quit" class="rail-btn danger" title="Sair do Katana (desliga tudo)"><i data-icon="power"></i></button>
   </div>
 </aside>
 
-<main>
-  <!-- MÓDULOS -->
-  <section class="page on" id="page-modules">
-    <header>
-      <h1>Módulos</h1>
-      <p>Cada ferramenta liga e desliga sozinha. O que você deixar ligado volta ligado na próxima vez.</p>
-    </header>
-    <div id="mods" class="cats"></div>
-  </section>
-
-  <!-- CLIPES -->
-  <section class="page" id="page-library">
-    <header class="lib-head">
-      <div>
-        <h1>Clipes</h1>
-        <p id="lib-sum">Seus clipes ficam só neste PC. Nada é enviado para a internet.</p>
-      </div>
-      <button class="btn" id="lib-folder">Abrir pasta</button>
-    </header>
-    <div id="lib-grid" class="lib-grid"></div>
-    <div id="lib-empty" class="lib-empty" hidden>
-      <i data-icon="clips"></i>
-      <b>Nenhum clipe ainda</b>
-      <span>Ligue o módulo <b>Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
+<div id="shell">
+  <!-- o que o Katana está fazendo agora -->
+  <header id="top">
+    <div id="rec" class="rec off">
+      <i class="rec-dot"></i>
+      <span id="rec-text">Carregando…</span>
     </div>
-  </section>
+    <button class="btn small" id="rec-save" hidden title="Salva agora os últimos minutos gravados">Salvar agora</button>
+    <button class="btn small primary" id="rec-on" hidden>Ligar a gravação</button>
+    <span class="sp"></span>
+    <input id="lib-search" type="search" placeholder="Procurar clipe…" spellcheck="false" autocomplete="off">
+  </header>
 
-  <!-- CONFIGURAÇÕES -->
-  <section class="page" id="page-settings">
-    <header>
-      <h1>Configurações</h1>
-      <p>Como o Katana se comporta no seu PC.</p>
-    </header>
-    <div class="rows">
-      <label class="row">
-        <div><b>Iniciar com o Windows</b><small>Abre escondido, só o ícone perto do relógio.</small></div>
-        <span class="switch"><input type="checkbox" id="set-startup"><i></i></span>
-      </label>
-      <label class="row">
-        <div><b>Mostrar esta janela ao abrir</b><small>Quando você abre o Katana pelo atalho.</small></div>
-        <span class="switch"><input type="checkbox" id="set-open"><i></i></span>
-      </label>
-      <div class="row upd-row">
-        <div><b>Atualizações</b><small id="upd-status">O Katana procura versão nova no GitHub. Instalar é sempre com um
-          clique seu.</small></div>
-        <div class="upd-ctl">
-          <label class="upd-auto"><span class="switch"><input type="checkbox" id="upd-auto"><i></i></span>Procurar sozinho</label>
-          <button class="btn" id="upd-check">Procurar agora</button>
-        </div>
-      </div>
-      <label class="row">
-        <div><b>Compartilhar clipes por link</b><small>Mostra o botão "Link" nos clipes. Só sai do PC o clipe em que você
-          clicar, e o link some sozinho no prazo abaixo.</small></div>
-        <span class="switch"><input type="checkbox" id="share-on"><i></i></span>
-      </label>
-      <div class="row share-row" id="share-opts">
+  <div id="upd" class="upd" hidden>
+    <i data-icon="arrow"></i>
+    <div class="upd-txt"><b id="upd-title">Versão nova</b><small id="upd-sub">Novidades e correções</small></div>
+    <a href="#" id="upd-notes">O que mudou</a>
+    <button class="btn small" id="upd-go">Atualizar</button>
+  </div>
+
+  <main>
+    <!-- CLIPES (tela inicial) -->
+    <section class="page on" id="page-library">
+      <header class="lib-head">
         <div>
-          <div class="share-set">
-            <label>Os links somem em <select id="share-days"><option value="1">1 dia</option><option value="3">3 dias</option>
-              <option value="7">7 dias</option></select></label>
-            <a href="#" id="share-terms">Termos de uso</a>
+          <h1>Seus clipes</h1>
+          <p id="lib-sum">Seus clipes ficam só neste PC.</p>
+        </div>
+        <button class="btn" id="lib-folder">Abrir pasta</button>
+      </header>
+      <div id="lib-filter" class="chips" hidden>
+        <button class="chip on" data-f="all">Todos</button>
+        <button class="chip" data-f="link">Com link</button>
+      </div>
+      <div id="lib-grid" class="lib-days"></div>
+      <div id="lib-none" class="lib-none" hidden>Nenhum clipe com esse nome.</div>
+      <div id="lib-empty" class="lib-empty" hidden>
+        <i data-icon="clips"></i>
+        <b>Nenhum clipe ainda</b>
+        <span id="lib-empty-how">Ligue a gravação em <b>Ferramentas → Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
+      </div>
+    </section>
+
+    <!-- FERRAMENTAS -->
+    <section class="page" id="page-modules">
+      <header>
+        <h1>Ferramentas</h1>
+        <p>Ligue o que você quer usar. Clique numa ferramenta para ver as opções. O que ficar ligado volta ligado na próxima vez.</p>
+      </header>
+      <div id="mods" class="cats"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="page" id="page-settings">
+      <header>
+        <h1>Ajustes</h1>
+        <p>Como o Katana se comporta no seu PC.</p>
+      </header>
+      <div class="cfg">
+        <nav class="cfg-nav" id="cfg-nav">
+          <button data-tab="geral" class="on">Geral</button>
+          <button data-tab="share">Compartilhar</button>
+          <button data-tab="upd">Atualizações</button>
+          <button data-tab="about">Sobre</button>
+        </nav>
+        <div class="cfg-body">
+          <div class="rows cfg-sec on" id="cfg-geral">
+            <label class="row">
+              <div><b>Iniciar com o Windows</b><small>Abre escondido, só o ícone perto do relógio.</small></div>
+              <span class="switch"><input type="checkbox" id="set-startup"><i></i></span>
+            </label>
+            <label class="row">
+              <div><b>Mostrar esta janela ao abrir</b><small>Quando você abre o Katana pelo atalho.</small></div>
+              <span class="switch"><input type="checkbox" id="set-open"><i></i></span>
+            </label>
+            <div class="row">
+              <div><b>Pasta de dados</b><small id="data-path">—</small></div>
+              <div class="btns">
+                <button class="btn" data-open="data">Abrir pasta</button>
+                <button class="btn" data-open="log">Ver log</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="rows cfg-sec" id="cfg-share">
+            <label class="row">
+              <div><b>Compartilhar clipes por link</b><small>Mostra "Criar link" no clipe aberto. Só sai do PC o clipe em que você
+                clicar, e o link some sozinho no prazo abaixo.</small></div>
+              <span class="switch"><input type="checkbox" id="share-on"><i></i></span>
+            </label>
+            <div class="row share-row" id="share-opts">
+              <div class="share-set">
+                <label>Os links somem em <select id="share-days"><option value="1">1 dia</option><option value="3">3 dias</option>
+                  <option value="7">7 dias</option></select></label>
+                <a href="#" id="share-terms">Termos de uso</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="rows cfg-sec" id="cfg-upd">
+            <div class="row upd-row">
+              <div><b>Atualizações</b><small id="upd-status">O Katana procura versão nova no GitHub. Instalar é sempre com um
+                clique seu.</small></div>
+              <button class="btn" id="upd-check">Procurar agora</button>
+            </div>
+            <label class="row">
+              <div><b>Procurar sozinho</b><small>Ao abrir e a cada 6 horas. Só avisa; quem decide atualizar é você.</small></div>
+              <span class="switch"><input type="checkbox" id="upd-auto"><i></i></span>
+            </label>
+          </div>
+
+          <div class="about cfg-sec" id="cfg-about">
+            <p class="about-lead">Ferramentas afiadas para quem joga e faz call no PC. Gratuito e de código aberto.</p>
+            <h2>Regras da casa</h2>
+            <ul class="rules">
+              <li><b>Não desliga sua proteção.</b> Defender, Firewall, Windows Update e UAC ficam como estão.</li>
+              <li><b>Nada de mágica.</b> Só faz o que dá para medir e mostrar.</li>
+              <li><b>Tudo volta atrás.</b> Desligou a ferramenta, o PC fica como era.</li>
+              <li><b>Sem administrador</b> para as ferramentas do dia a dia.</li>
+              <li><b>Nada sai do seu PC sem você pedir.</b> Sem conta, sem coleta de dados. Só vai para a internet o clipe que você compartilhar por link.</li>
+            </ul>
+            <p class="links">
+              <a href="#" data-url="https://github.com/samurai-rj">github.com/samurai-rj</a>
+            </p>
+            <p class="credit">Feito por <b>Samurai</b>.</p>
           </div>
         </div>
       </div>
-      <div class="row">
-        <div><b>Pasta de dados</b><small id="data-path">—</small></div>
-        <div class="btns">
-          <button class="btn" data-open="data">Abrir pasta</button>
-          <button class="btn" data-open="log">Ver log</button>
-        </div>
+    </section>
+  </main>
+
+  <!-- CLIPE ABERTO -->
+  <div id="player" class="player" hidden>
+    <div class="pl-stage">
+      <div class="pl-top">
+        <button class="btn small" id="player-close" title="Voltar (Esc)">← Voltar</button>
+        <span id="player-info"></span>
       </div>
+      <div class="pl-video"><video id="player-video" controls></video></div>
     </div>
-  </section>
+    <aside class="pl-side">
+      <div class="pl-title">
+        <b id="player-title"></b>
+        <button class="btn icon" id="player-rename" title="Renomear">✎</button>
+      </div>
+      <small id="player-when"></small>
 
-  <!-- SOBRE -->
-  <section class="page" id="page-about">
-    <header>
-      <h1>Sobre o Katana</h1>
-      <p>Ferramentas afiadas para quem joga e faz call no PC. Gratuito e de código aberto.</p>
-    </header>
-    <div class="about">
-      <h2>Regras da casa</h2>
-      <ul class="rules">
-        <li><b>Não desliga sua proteção.</b> Defender, Firewall, Windows Update e UAC ficam como estão.</li>
-        <li><b>Nada de mágica.</b> Só faz o que dá para medir e mostrar.</li>
-        <li><b>Tudo volta atrás.</b> Desligou o módulo, o PC fica como era.</li>
-        <li><b>Sem administrador</b> para as ferramentas do dia a dia.</li>
-        <li><b>Nada sai do seu PC sem você pedir.</b> Sem conta, sem coleta de dados. Só vai para a internet o clipe que você compartilhar por link.</li>
-      </ul>
-      <p class="links">
-        <a href="#" data-url="https://github.com/samurai-rj">github.com/samurai-rj</a>
-      </p>
-      <p class="credit">Feito por <b>Samurai</b>.</p>
-    </div>
-  </section>
-</main>
+      <div class="pl-box" id="pl-share-box">
+        <div class="pl-lbl">Compartilhar por link</div>
+        <div class="pl-link" id="pl-link" hidden><code id="pl-url"></code></div>
+        <small id="pl-left"></small>
+        <button class="btn share wide" id="player-share" hidden>Criar link</button>
+        <button class="btn small ghost-del" id="player-unshare" hidden title="O vídeo sai da internet e o link para de funcionar">Apagar link</button>
+      </div>
 
-<div id="player" class="player" hidden>
-  <div class="player-box">
-    <div class="player-top"><b id="player-title"></b><button class="btn icon" id="player-close" title="Fechar (Esc)">✕</button></div>
-    <video id="player-video" controls></video>
-    <div class="player-foot"><span id="player-info"></span><span class="ed-sp"></span><button class="btn small share" id="player-share" hidden title="Manda uma cópia leve para o servidor de links e copia o link">Compartilhar link</button><button class="btn small unshare" id="player-unshare" hidden title="Apagar o link: o vídeo sai da internet">Apagar link</button><button class="btn small discord" id="player-discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Copiar para o Discord</button><button class="btn small" id="player-edit">✂ Editar</button><button class="btn small" id="player-ext">Abrir no player do Windows</button></div>
+      <div class="pl-box">
+        <div class="pl-lbl">Mandar o arquivo</div>
+        <button class="btn discord wide" id="player-discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Copiar para o Discord</button>
+        <small>Depois é só Ctrl+V na conversa.</small>
+      </div>
+
+      <div class="pl-box">
+        <div class="pl-lbl">Editar</div>
+        <button class="btn wide" id="player-edit">✂ Cortar e escolher o som</button>
+      </div>
+
+      <span class="sp"></span>
+      <div class="pl-foot">
+        <button class="btn small" id="player-reveal">Mostrar na pasta</button>
+        <button class="btn small" id="player-ext" title="Abrir no player do Windows">Abrir fora</button>
+        <span class="sp"></span>
+        <button class="btn small ghost-del" id="player-delete" title="Vai para a Lixeira">Excluir</button>
+      </div>
+    </aside>
   </div>
 </div>
+
+<div id="scrim" hidden></div>
 
 <div id="editor" class="editor" hidden>
   <div class="ed-box">
@@ -184,7 +248,7 @@
   </div>
 </div>
 
-<div id="toast" hidden></div>
+<div id="toast" hidden><span id="toast-msg"></span><button class="btn small" id="toast-act" hidden></button></div>
 <script src="app.js"></script>
 </body>
 </html>

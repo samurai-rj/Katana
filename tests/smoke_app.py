@@ -101,6 +101,14 @@ def driver(app: kapp.App) -> None:
                       "r.push(getComputedStyle(c('Clipes').querySelector('.mod-body')).display === 'none' ? 'esc' : 'vis');"
                       "return r.join(','); })()")
         check("cartões começam recolhidos e abrem um por vez", acc == ",Clipes,Replay de Áudio,,esc", acc)
+        home = js(app, "document.querySelector('.page.on').id + '|' + document.querySelector('#nav .on').textContent")
+        check("abre na tela Clipes (tela inicial)", home == "page-library|Clipes", home)
+        drw = js(app, "(() => { const c = [...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Clipes');"
+                      "c.querySelector('.mod-more').click(); const r = [getComputedStyle(c.querySelector('.mod-body')).position,"
+                      "!document.querySelector('#scrim').hidden];"
+                      "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));"
+                      "r.push(!c.classList.contains('open'), document.querySelector('#scrim').hidden); return r.join(','); })()")
+        check("opções abrem na gaveta lateral e Esc fecha", drw == "fixed,true,true,true", drw)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 
@@ -209,6 +217,9 @@ def driver(app: kapp.App) -> None:
         check("Clipes liga (gravação + som + atalho)", cl.running and cl.video.alive and cl.audio.alive and cl._hid,
               f"rodando={cl.running} video={cl.video.alive} som={cl.audio.alive} atalho={cl._hid} erro={cl.error!r}")
         check("status 'Gravando'", wait(lambda: "Gravando" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
+        bar = wait(lambda: (lambda t: "Gravando" in t and "F" in t and t)(js(app, "document.querySelector('#rec').textContent") or ""), 4)
+        check("barra do topo mostra 'Gravando', o atalho e o botão Salvar agora",
+              bar and js(app, "document.querySelectorAll('#rec kbd').length >= 2 && !document.querySelector('#rec-save').hidden"), bar)
         r = js_call(app, f"window.pywebview.api.set_module_setting('replay', 'hotkey', '{cl.combo}')")
         check("recusa atalho que já é do outro módulo (Clipes)", str(r).startswith("ERR") and "Clipes" in str(r)
               and rp.combo == "ctrl+shift+f7", r)
@@ -237,14 +248,25 @@ def driver(app: kapp.App) -> None:
                   isinstance(r, dict) and r.get("size", 1e9) <= kshare.LIMIT and copied == [r.get("path")]
                   and Path(r["path"]).exists() and mp4s[0].exists(), r)
             check("botão 'Copiar para o Discord' no player", js(app, "!!document.querySelector('#player-discord')"))
+            js(app, "go('library')")
+            card = wait(lambda: js(app, "document.querySelectorAll('#lib-grid .clip').length") >= 1, 6)
+            js(app, "document.querySelector('#lib-grid .clip').click()")
+            opened = wait(lambda: js(app, "!document.querySelector('#player').hidden && document.querySelector('#player-title').textContent"), 4)
+            check("clipe novo aparece em Clipes e abre ao clicar", card and opened and opened.startswith("Clipe"), opened)
+            js(app, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
+            check("Esc fecha o clipe aberto", wait(lambda: js(app, "document.querySelector('#player').hidden"), 3))
             info = js_call(app, "window.pywebview.api.share_info()")
             check("links: vem ligado, sem endereço de servidor na tela e nada é enviado sem clicar",
                   isinstance(info, dict) and info["on"] and "server" not in info and "links" not in info
                   and not info["agreed"] and not js(app, "!!document.querySelector('#share-server')"), info)
-            off = js_call(app, "window.pywebview.api.share_set('on', false)")
-            check("links: desligar esconde o botão Link", isinstance(off, dict) and not off["on"]
-                  and js(app, "document.querySelector('#player-share').hidden"), off)
-            js_call(app, "window.pywebview.api.share_set('on', true)")
+            # desliga pelo interruptor de Ajustes → Compartilhar, como a pessoa faria
+            shown = js(app, "!document.querySelector('#player-share').hidden")
+            js(app, "document.querySelector('#share-on').click()")
+            hid = wait(lambda: js(app, "document.querySelector('#player-share').hidden"), 4)
+            off = js_call(app, "window.pywebview.api.share_info()")
+            check("links: desligar em Ajustes esconde o botão Criar link", shown and hid and isinstance(off, dict) and not off["on"], off)
+            js(app, "document.querySelector('#share-on').click()")
+            check("links: ligar de novo mostra o botão", wait(lambda: js(app, "!document.querySelector('#player-share').hidden"), 4))
         js_call(app, "window.pywebview.api.set_module_setting('clips', 'fps', '30')")
         check("trocar para 30 fps recomeça a gravação", wait(lambda: cl.video.alive and cl.video.buffered > 1, 8))
         wait(lambda: len(cl.video.segs) >= 3, 6)

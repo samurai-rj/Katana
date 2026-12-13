@@ -16,18 +16,33 @@ const ICONS = {
   fps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 16.5a8.5 8.5 0 1 1 17 0"/><path d="M12 16.5l4-5"/><circle cx="12" cy="16.5" r="1.3" fill="currentColor" stroke="none"/><path d="M6.5 16.5h1M16.5 16.5h1M12 9v1"/></svg>',
   gamepad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 8h10a4 4 0 014 4v2.5a2.5 2.5 0 01-4.6 1.4L15 14H9l-1.4 1.9A2.5 2.5 0 013 14.5V12a4 4 0 014-4z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11.5" r=".6" fill="currentColor"/><circle cx="17" cy="13" r=".6" fill="currentColor"/></svg>',
   broom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 3.5l-4 8"/><path d="M6.5 11.5h8l2 9h-12z"/><path d="M8.5 15.5v5M12.5 15.5v5"/></svg>',
+  tray: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/><path d="M12 4v10M8 10l4 4 4-4"/></svg>',
+  power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5v8"/><path d="M6.8 6.8a7.5 7.5 0 1 0 10.4 0"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.5h10.4a1.8 1.8 0 0 0 1.6-2.5l-5.3-9.3V3.5"/><path d="M7.5 14.5h9"/></svg>',
 };
 
 $$("[data-icon]").forEach((el) => (el.innerHTML = ICONS[el.dataset.icon] || ""));
 
 // ------------------------------------------------------------ navegação
-$$("#nav button").forEach((b) =>
+function go(page) {
+  $$("#nav button").forEach((x) => x.classList.toggle("on", x.dataset.page === page));
+  $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
+  if (playing) closePlayer();
+  if (openId) setOpen(null);
+  $("#lib-search").hidden = page !== "library";
+  $("main").scrollTop = 0;
+  if (page === "library") loadLibrary();
+  if (page === "settings" || page === "library") loadShare();
+}
+$$("#nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+
+// Ajustes: um assunto por vez
+$$("#cfg-nav button").forEach((b) =>
   b.addEventListener("click", () => {
-    $$("#nav button").forEach((x) => x.classList.toggle("on", x === b));
-    $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + b.dataset.page));
-    if (b.dataset.page === "library") loadLibrary();
-    if (b.dataset.page === "settings" || b.dataset.page === "library") loadShare();
+    $$("#cfg-nav button").forEach((x) => x.classList.toggle("on", x === b));
+    $$(".cfg-sec").forEach((s) => s.classList.toggle("on", s.id === "cfg-" + b.dataset.tab));
+    if (b.dataset.tab === "upd") loadUpdate();
   })
 );
 
@@ -35,34 +50,40 @@ $$("#nav button").forEach((b) =>
 let toastTimer = null;
 // erros do Python chegam como "Error: ValueError: texto" — mostra só o texto
 const errText = (e) => String(e).replace(/^(Error:\s*)?(\w+(Error|Exception):\s*)?/, "");
-function toast(msg) {
+let toastFn = null;
+function toast(msg, action) {
   const t = $("#toast");
-  t.textContent = msg;
+  $("#toast-msg").textContent = msg;
+  const b = $("#toast-act");
+  toastFn = action ? action.fn : null;
+  b.hidden = !action;
+  if (action) b.textContent = action.label;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 4500);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 7000 : 4500);
 }
+$("#toast-act").addEventListener("click", () => { $("#toast").hidden = true; if (toastFn) toastFn(); });
 
 // ------------------------------------------------------------ módulos
 const cards = new Map();
 
 // um cartão aberto por vez (os outros ficam recolhidos, só nome + status); vale enquanto o Katana está aberto
 // (a janela roda em modo privado: ao abrir de novo, tudo começa recolhido)
+// as opções de uma ferramenta abrem numa gaveta à direita (uma por vez)
 let openId = null;
-try { openId = localStorage.getItem("katana.open") || null; } catch (e) { /* sem armazenamento */ }
 
-function setOpen(id, scroll = true) {
+function setOpen(id) {
   openId = id;
-  try { id ? localStorage.setItem("katana.open", id) : localStorage.removeItem("katana.open"); } catch (e) { /* ok */ }
   for (const [mid, c] of cards) {
     const on = mid === id;
     c.el.classList.toggle("open", on);
     $(".mod-more", c.el).setAttribute("aria-expanded", on);
-    $(".mod-more", c.el).title = on ? "Esconder opções" : "Mostrar opções";
+    $(".mod-more", c.el).title = on ? "Fechar opções" : "Opções";
+    if (on) $(".drw-scroll", c.el).scrollTop = 0;
   }
-  const c = id && cards.get(id);
-  if (c && scroll) requestAnimationFrame(() => c.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  $("#scrim").hidden = !id;
 }
+$("#scrim").addEventListener("click", () => setOpen(null));
 
 function makeCard(m) {
   const el = document.createElement("article");
@@ -70,28 +91,39 @@ function makeCard(m) {
   el.innerHTML = `
     <div class="mod-head">
       <div class="mod-ico"><i></i></div>
-      <h3></h3>
+      <div class="mod-txt">
+        <h3></h3>
+        <div class="mod-desc"></div>
+        <div class="mod-foot"><span class="led"></span><span class="st"></span></div>
+      </div>
       <span class="chip" hidden>EM BREVE</span>
       <span class="switch"><input type="checkbox" aria-label="Ligar"><i></i></span>
-      <button class="mod-more" type="button" aria-expanded="false" title="Mostrar opções">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button class="mod-more" type="button" aria-expanded="false" title="Opções">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></button>
     </div>
-    <div class="mod-foot"><span class="led"></span><span class="st"></span></div>
     <div class="mod-body">
-      <p></p>
-      <div class="live" hidden></div>
-      <div class="mod-sets" hidden></div>
-      <div class="hint" hidden></div>
+      <div class="drw-head">
+        <div class="mod-ico"><i></i></div>
+        <div class="drw-txt"><h4></h4><p></p></div>
+        <button class="btn icon drw-close" type="button" title="Fechar (Esc)">✕</button>
+      </div>
+      <div class="drw-scroll">
+        <div class="live" hidden></div>
+        <div class="mod-sets" hidden></div>
+        <div class="hint" hidden></div>
+      </div>
     </div>`;
-  $(".mod-ico i", el).innerHTML = ICONS[m.icon] || ICONS.grid;
+  $$(".mod-ico i", el).forEach((i) => (i.innerHTML = ICONS[m.icon] || ICONS.grid));
   $("h3", el).textContent = m.name;
-  $("p", el).textContent = m.desc;
+  $("h4", el).textContent = m.name;
+  $(".mod-desc", el).textContent = m.desc;
+  $(".drw-txt p", el).textContent = m.desc;
   // clicar no cartão (fora do liga/desliga) abre/fecha as opções
   $(".mod-head", el).addEventListener("click", (e) => {
     if (e.target.closest(".switch")) return;
     setOpen(openId === m.id ? null : m.id);
   });
-  $(".mod-foot", el).addEventListener("click", () => { if (openId !== m.id) setOpen(m.id); });
+  $(".drw-close", el).addEventListener("click", () => setOpen(null));
   const sw = $(".switch input", el);
   sw.addEventListener("change", async () => {
     sw.disabled = true;
@@ -719,7 +751,6 @@ function renderModules(list, cats) {
       c = { el: makeCard(m) };
       cards.set(m.id, c);
       catBox(cats, m.category || "other").appendChild(c.el);
-      if (openId === m.id) setOpen(m.id, false);
     }
     c.ready = m.ready;
     const el = c.el;
@@ -753,26 +784,40 @@ function renderModules(list, cats) {
 
 
 // ------------------------------------------------------------ biblioteca de clipes
-const LIB = { rev: null, loaded: false, list: [], thumbs: new Map() };
-const libOpen = () => $("#page-library").classList.contains("on");
+const LIB = { rev: null, loaded: false, list: [], thumbs: new Map(), filter: "all", q: "" };
 const fmtDur = (s) => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : b < 1e6 ? "menos de 1 MB" : Math.round(b / 1e6) + " MB");
-const fmtDate = (t) => {
+const fmtHM = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+function fmtDay(t) {
   const d = new Date(t * 1000), now = new Date();
-  const hm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  if (d.toDateString() === now.toDateString()) return `Hoje, ${hm}`;
+  if (d.toDateString() === now.toDateString()) return "Hoje";
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `Ontem, ${hm}`;
-  return `${d.toLocaleDateString("pt-BR")}, ${hm}`;
-};
+  if (d.toDateString() === y.toDateString()) return "Ontem";
+  const s = d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  return s[0].toUpperCase() + s.slice(1);
+}
+const fmtDate = (t) => `${fmtDay(t)}, ${fmtHM(t)}`;
+const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const quality = (c) => (c.h ? `${c.h}p${c.fps ? c.fps : ""}` : "");
 
-async function loadLibrary() {
+// notify: veio de um clipe novo salvo pelo atalho → avisa com "Ver"
+async function loadLibrary(notify = false) {
   try {
+    const before = new Set(LIB.list.map((c) => c.name));
     const r = await api().list_clips();
+    const first = !LIB.loaded;
     LIB.loaded = true;
     LIB.rev = r.rev;
     LIB.list = r.clips;
     renderLibrary();
+    if (playing) {                                   // o clipe aberto pode ter mudado (nome, link)
+      const now = LIB.list.find((x) => x.name === playing.name);
+      if (now) { playing = now; paintPlayer(now); }
+    }
+    if (notify && !first) {
+      const fresh = LIB.list.filter((c) => !before.has(c.name)).sort((a, b) => b.mtime - a.mtime)[0];
+      if (fresh) toast(`Clipe salvo: ${fresh.title}`, { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
+    }
   } catch (e) {
     toast(errText(e));
   }
@@ -782,32 +827,17 @@ function clipCard(c) {
   const el = document.createElement("article");
   el.className = "clip";
   el.dataset.name = c.name;
+  el.tabIndex = 0;
   el.innerHTML = `
-    <div class="thumb"><span class="play"></span><span class="dur"></span></div>
-    <div class="body"><div class="name"></div><div class="meta"></div><div class="tracks"></div></div>
-    <div class="acts">
-      <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
-      <button class="btn small share" data-act="share" title="Manda uma cópia leve para o servidor de links e copia o link">Link</button>
-      <button class="btn icon unshare" data-act="unshare" hidden title="Apagar o link: o vídeo sai da internet e o link para de funcionar">✕</button>
-      <button class="btn small discord" data-act="discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Discord</button>
-      <span class="ed-sp"></span>
-      <button class="btn icon" data-act="rename" title="Renomear">✎</button>
-      <button class="btn icon" data-act="reveal" title="Mostrar na pasta">📁</button>
-      <button class="btn icon danger" data-act="delete" title="Apagar (vai para a Lixeira)">✕</button>
-    </div>`;
+    <div class="thumb"><span class="play"></span><span class="lk" hidden>Link no ar</span><span class="dur"></span></div>
+    <div class="body"><div class="name"></div><div class="meta"></div></div>`;
   $(".dur", el).textContent = fmtDur(c.dur);
   $(".name", el).textContent = c.title;
   $(".name", el).title = c.title;
-  const q = c.h ? `${c.h}p${c.fps ? c.fps : ""}` : "";
-  $(".meta", el).textContent = [fmtDate(c.mtime), fmtSize(c.size), q].filter(Boolean).join(" · ");
-  const tr = $(".tracks", el);
-  for (const t of c.tracks) {
-    const s = document.createElement("span");
-    s.textContent = t;
-    tr.appendChild(s);
-  }
-  if (!SHARE.on) { $("[data-act=share]", el).remove(); $("[data-act=unshare]", el).remove(); }
-  else shareLabel(c, $("[data-act=share]", el));
+  $(".meta", el).textContent = [fmtHM(c.mtime), fmtSize(c.size), quality(c)].filter(Boolean).join(" · ");
+  const lk = $(".lk", el);
+  lk.hidden = !(SHARE.on && c.link);
+  if (c.link) lk.title = `${c.link} · ${fmtLeft(c.link_expires)}`;
   const th = $(".thumb", el);
   const key = c.name + "|" + c.size + "|" + c.mtime;
   if (LIB.thumbs.has(key)) th.style.backgroundImage = `url(${LIB.thumbs.get(key)})`;
@@ -816,59 +846,88 @@ function clipCard(c) {
       LIB.thumbs.set(key, u);
       th.style.backgroundImage = `url(${u})`;
     }).catch(() => {});
-  th.addEventListener("click", () => openPlayer(c));
   return el;
 }
 
 function renderLibrary() {
   const grid = $("#lib-grid");
   grid.innerHTML = "";
-  for (const c of LIB.list) grid.appendChild(clipCard(c));
+  const q = fold(LIB.q.trim());
+  const withLink = LIB.list.filter((c) => c.link).length;
+  $("#lib-filter").hidden = !(SHARE.on && withLink);
+  if (!withLink && LIB.filter === "link") LIB.filter = "all";
+  $$("#lib-filter .chip").forEach((b) => b.classList.toggle("on", b.dataset.f === LIB.filter));
+  const shown = LIB.list
+    .filter((c) => (LIB.filter === "link" ? !!c.link : true))
+    .filter((c) => !q || fold(c.title).includes(q))
+    .sort((a, b) => b.mtime - a.mtime);
+  let day = null, box = null;
+  for (const c of shown) {
+    const d = fmtDay(c.mtime);
+    if (d !== day) {
+      day = d;
+      const h = document.createElement("div");
+      h.className = "day";
+      h.textContent = d;
+      box = document.createElement("div");
+      box.className = "lib-grid";
+      grid.append(h, box);
+    }
+    box.appendChild(clipCard(c));
+  }
   $("#lib-empty").hidden = LIB.list.length > 0;
+  $("#lib-none").hidden = !LIB.list.length || shown.length > 0;
+  $("#lib-folder").hidden = !LIB.list.length;
   const total = LIB.list.reduce((a, c) => a + c.size, 0);
   $("#lib-sum").textContent = LIB.list.length
-    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} · ` +
-      (SHARE.on ? "ficam neste PC; só vai para a internet o que você compartilhar por link." : "só neste PC, nada é enviado para a internet.")
+    ? `${LIB.list.length} ${LIB.list.length === 1 ? "clipe" : "clipes"} · ${fmtSize(total)} neste PC` +
+      (SHARE.on && withLink ? ` · ${withLink} com link no ar` : "")
     : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
 }
 
-$("#lib-grid").addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-act]");
-  if (!b) return;
-  const name = b.closest(".clip").dataset.name;
-  const c = LIB.list.find((x) => x.name === name);
-  const act = b.dataset.act;
-  if (act === "edit") return openEditor(c);
-  if (act === "discord") return copyForDiscord(c, b);
-  if (act === "share") return shareClip(c, b);
-  if (act === "unshare") return unshareClip(c, b);
-  let arg = null;
-  if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
-  if (act === "rename") {
-    arg = prompt("Novo nome do clipe:", c.title);
-    if (!arg || arg === c.title) return;
-  }
-  b.disabled = true;
-  try {
-    await api().clip_action(name, act, arg);
-    if (act !== "reveal") await loadLibrary();
-  } catch (err) {
-    toast(errText(err));
-  } finally {
-    b.disabled = false;
-  }
+$("#lib-grid").addEventListener("click", (e) => {
+  const el = e.target.closest(".clip");
+  const c = el && LIB.list.find((x) => x.name === el.dataset.name);
+  if (c) openPlayer(c);
+});
+$("#lib-grid").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const el = e.target.closest(".clip");
+  const c = el && LIB.list.find((x) => x.name === el.dataset.name);
+  if (c) openPlayer(c);
 });
 $("#lib-folder").addEventListener("click", () => api().clip_action("", "folder"));
+$$("#lib-filter .chip").forEach((b) => b.addEventListener("click", () => { LIB.filter = b.dataset.f; renderLibrary(); }));
+$("#lib-search").addEventListener("input", (e) => { LIB.q = e.target.value; if (LIB.loaded) renderLibrary(); });
 
+// ------------------------------------------------------------ clipe aberto
 let playing = null;
-function openPlayer(c) {
-  playing = c;
+function paintPlayer(c) {
   $("#player-title").textContent = c.title;
-  $("#player-info").textContent = `${fmtDur(c.dur)} · ${fmtSize(c.size)}` +
-    (c.tracks.length > 1 ? ` · tocando a faixa "${c.tracks[0]}"` : "");
+  $("#player-title").title = c.title;
+  $("#player-when").textContent = [fmtDate(c.mtime), fmtDur(c.dur), quality(c), fmtSize(c.size)].filter(Boolean).join(" · ");
+  $("#player-info").textContent = c.tracks.length > 1 ? `Tocando "${c.tracks[0]}" · o clipe tem ${c.tracks.length} faixas de som` : "";
+  paintShare(c);
+}
+function paintShare(c) {
+  $("#pl-share-box").hidden = !SHARE.on;
+  const btn = $("#player-share");
+  if (!btn.disabled) btn.textContent = c.link ? "Copiar link" : "Criar link";
+  btn.classList.toggle("has", !!c.link);
+  btn.title = c.link ? "Copia o link de novo (não manda o vídeo outra vez)" : "Manda uma cópia leve para o servidor de links e copia o link";
+  $("#pl-link").hidden = !c.link;
+  $("#pl-url").textContent = c.link || "";
+  $("#player-unshare").hidden = !c.link;
+  $("#pl-left").textContent = c.link
+    ? `No ar · ${fmtLeft(c.link_expires)}`
+    : `Quem tiver o link assiste no navegador, sem baixar nada. Some sozinho em ${SHARE.days === 1 ? "1 dia" : SHARE.days + " dias"}.`;
+}
+function openPlayer(c) {
+  if (openId) setOpen(null);
+  playing = c;
+  paintPlayer(c);
   const v = $("#player-video");
   v.src = c.url;
-  shareLabel(c, $("#player-share"));
   $("#player").hidden = false;
   v.play().catch(() => {});
 }
@@ -880,36 +939,45 @@ function closePlayer() {
   $("#player").hidden = true;
   playing = null;
 }
+async function clipAct(c, act, btn) {
+  let arg = null;
+  if (act === "delete" && !confirm(`Excluir "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).` +
+    (c.link ? "\n\nO link continua no ar até sumir sozinho; se quiser tirar antes, use \"Apagar link\" primeiro." : ""))) return;
+  if (act === "rename") {
+    arg = prompt("Novo nome do clipe:", c.title);
+    if (!arg || arg === c.title) return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    await api().clip_action(c.name, act, arg);
+    if (act === "delete") { closePlayer(); toast("Clipe enviado para a Lixeira"); }
+    if (act !== "reveal") await loadLibrary();
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 $("#player-close").addEventListener("click", closePlayer);
-$("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
 $("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
 $("#player-discord").addEventListener("click", (e) => { if (playing) copyForDiscord(playing, e.currentTarget); });
 $("#player-share").addEventListener("click", (e) => { if (playing) shareClip(playing, e.currentTarget); });
 $("#player-unshare").addEventListener("click", (e) => { if (playing) unshareClip(playing, e.currentTarget); });
+$("#player-rename").addEventListener("click", (e) => { if (playing) clipAct(playing, "rename", e.currentTarget); });
+$("#player-reveal").addEventListener("click", (e) => { if (playing) clipAct(playing, "reveal", e.currentTarget); });
+$("#player-delete").addEventListener("click", (e) => { if (playing) clipAct(playing, "delete", e.currentTarget); });
 
-// ------------------------------------------------------------ links (servidor em Configurações)
+// ------------------------------------------------------------ links (ligar/desligar em Ajustes)
 let SHARE = { on: false, terms: "", days: 7, agreed: false };
 async function loadShare() {
   try {
     applyShare(await api().share_info());
   } catch (e) { /* sem servidor: nada */ }
 }
-function shareLabel(c, btn) {
-  const player = btn.id === "player-share";
-  btn.textContent = c.link ? "Copiar link" : player ? "Compartilhar link" : "Link";
-  btn.classList.toggle("has", !!c.link);
-  btn.title = c.link ? `Já está no ar: ${c.link}` : "Manda uma cópia leve para o servidor de links e copia o link";
-  const del = player ? $("#player-unshare") : btn.parentElement && $("[data-act=unshare]", btn.parentElement);
-  if (del) del.hidden = !c.link;
-}
 function relabelShare(c) {
-  for (const x of LIB.list) if (x.name === c.name) x.link = c.link;
-  if (playing && playing.name === c.name) { playing.link = c.link; shareLabel(playing, $("#player-share")); }
-  $$(".clip").forEach((el) => {
-    const s = $("[data-act=share]", el);
-    const x = LIB.list.find((y) => y.name === el.dataset.name);
-    if (s && x) shareLabel(x, s);
-  });
+  for (const x of LIB.list) if (x.name === c.name) { x.link = c.link; x.link_expires = c.link_expires; }
+  if (playing && playing.name === c.name) { playing.link = c.link; playing.link_expires = c.link_expires; paintShare(playing); }
+  if (LIB.loaded) renderLibrary();
 }
 async function unshareClip(c, btn) {
   if (!c.link) return;
@@ -918,6 +986,7 @@ async function unshareClip(c, btn) {
   try {
     await api().clip_unshare(c.name);
     c.link = null;
+    c.link_expires = null;
     relabelShare(c);
     toast("Link apagado. O vídeo não está mais na internet");
   } catch (e) {
@@ -933,6 +1002,7 @@ function applyShare(s) {
   $("#share-opts").hidden = !s.on;
   $("#share-days").value = String(s.days);
   $("#player-share").hidden = !s.on;
+  if (playing) paintShare(playing);
   if (before !== s.on && LIB.loaded) renderLibrary();
 }
 $("#share-on").addEventListener("change", async (e) => {
@@ -979,6 +1049,7 @@ async function shareClip(c, btn) {
   try {
     const r = await api().clip_share(c.name);
     c.link = r.url;
+    c.link_expires = r.expires;
     toast(`Link copiado! Cole no Discord (Ctrl+V) · ${fmtLeft(r.expires)}`);
   } catch (e) {
     toast(errText(e));
@@ -986,10 +1057,11 @@ async function shareClip(c, btn) {
     clearInterval(timer);
     btn.disabled = false;
     shareBusy = false;
-    relabelShare(c);    // o mesmo clipe pode estar no card e no player: os dois viram "Copiar link"
+    relabelShare(c);    // o botão vira "Copiar link" e o cartão ganha "Link no ar"
   }
 }
 function fmtLeft(t) {
+  if (!t) return "";
   const h = Math.max(0, (t - Date.now() / 1000) / 3600);
   return h < 24 ? `some em ${Math.max(1, Math.round(h))} h` : `some em ${Math.round(h / 24)} ${Math.round(h / 24) === 1 ? "dia" : "dias"}`;
 }
@@ -1026,9 +1098,58 @@ $("#player-ext").addEventListener("click", () => {
   if (c) api().clip_action(c.name, "open").catch((e) => toast(errText(e)));
 });
 $("#player-video").addEventListener("error", () => {
-  if (playing) toast("Não deu para tocar aqui. Use \"Abrir no player do Windows\".");
+  if (playing && $("#player-video").getAttribute("src")) toast("Não deu para tocar aqui. Use \"Abrir fora\".");
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden && $("#editor").hidden) closePlayer(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !$("#editor").hidden) return;
+  if (!$("#player").hidden) closePlayer();
+  else if (openId && !hkActive) setOpen(null);
+});
+
+// ------------------------------------------------------------ barra do topo: o que o Katana está fazendo
+function renderRec(st) {
+  const m = st.modules.find((x) => x.id === "clips");
+  const pill = $("#rec"), text = $("#rec-text");
+  $("#rec-save").hidden = $("#rec-on").hidden = true;
+  if (!m || !m.ready) { pill.className = "rec off"; text.textContent = "Clipes não disponível"; return; }
+  const f = (k) => (m.settings || []).find((x) => x.key === k);
+  const hk = f("hotkey"), dur = (m.settings || []).find((x) => x.type === "duration");
+  if (!m.running) {
+    pill.className = "rec " + (m.level === "error" ? "error" : "off");
+    text.textContent = m.level === "error" ? m.status : "Gravação de clipes desligada";
+    $("#rec-on").hidden = false;
+    return;
+  }
+  pill.className = "rec " + (m.level === "warn" ? "warn" : "on");
+  if (m.status.startsWith("Gravando") && hk && dur) {
+    text.innerHTML = "<b>Gravando</b> <span>aperte</span> " +
+      hk.text.split(" + ").map((k) => `<kbd>${k.replace(/[<&]/g, "")}</kbd>`).join("") +
+      ` <span>para salvar os últimos ${secsLabel(dur.value)}</span>`;
+  } else {
+    text.textContent = m.status;
+  }
+  $("#rec-save").hidden = false;
+  $("#lib-empty-how").innerHTML = hk
+    ? `Durante o jogo, aperte <b>${hk.text.replace(/[<&]/g, "")}</b>: os últimos minutos viram um clipe e ele aparece aqui.`
+    : $("#lib-empty-how").innerHTML;
+}
+$("#rec-save").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try { render(await api().set_module_setting("clips", "save_now", true)); } catch (err) { toast(errText(err)); }
+  finally { b.disabled = false; }
+});
+$("#rec-on").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try {
+    const st = await api().set_module("clips", true);
+    render(st);
+    const m = st.modules.find((x) => x.id === "clips");
+    if (m && m.level === "error") toast(`Clipes: ${m.status}`);
+  } catch (err) { toast(errText(err)); }
+  finally { b.disabled = false; }
+});
 
 // ------------------------------------------------------------ editor de clipes
 const ED = { info: null, a: 0, b: 0, on: new Set(), drag: null, prevKey: "", busy: false };
@@ -1236,6 +1357,7 @@ $$("[data-url]").forEach((a) =>
   })
 );
 $("#btn-hide").addEventListener("click", () => api().hide());
+$("#lib-search").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; LIB.q = ""; renderLibrary(); } });
 $("#btn-quit").addEventListener("click", () => api().quit());
 
 // ------------------------------------------------------------ estado
@@ -1246,7 +1368,8 @@ function render(st) {
   $("#set-startup").checked = st.app.startup;
   $("#set-open").checked = st.app.open_on_start;
   $("#data-path").textContent = st.paths.data;
-  if (st.library && LIB.loaded && st.library.rev !== LIB.rev && libOpen()) loadLibrary();   // clipe novo/apagado
+  renderRec(st);
+  if (st.library && LIB.loaded && st.library.rev !== LIB.rev) loadLibrary(true);   // clipe novo/apagado
   if (st.update && (st.update.status !== UPD.status || st.update.version !== UPD.version)) loadUpdate();
 }
 
@@ -1274,7 +1397,7 @@ function applyUpdate(u) {
   if (!u.enabled) st.textContent = "Rodando do código-fonte: atualize pelo Git.";
   else if (u.status === "checking") st.textContent = "Procurando…";
   else if (u.status === "uptodate") st.textContent = `Você está na versão mais nova (v${u.current}) · conferido ${fmtWhen(u.checked)}.`;
-  else if (u.status === "available" || busy) st.textContent = `Versão ${u.version} disponível. Use o botão Atualizar na barra ao lado.`;
+  else if (u.status === "available" || busy) st.textContent = `Versão ${u.version} disponível. Use o botão Atualizar no aviso verde lá em cima.`;
   else if (u.status === "error") st.textContent = `Não deu para procurar: ${u.error}.`;
   $("#upd-check").disabled = !u.enabled || busy || u.status === "checking";
   if (busy && !updTimer) updTimer = setInterval(async () => applyUpdate(await api().update_state()), 500);
@@ -1305,4 +1428,6 @@ window.addEventListener("pywebviewready", async () => {
   if (await api().page_ready()) return location.reload();   // 1ª vez: liga o player dos clipes e recarrega
   render(await api().get_state());
   loadUpdate();
+  await loadShare();
+  loadLibrary();
 });
