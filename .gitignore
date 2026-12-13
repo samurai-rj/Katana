@@ -11,3 +11,6 @@ _dsp_out/
 
 # ferramentas de fora (FFmpeg), baixadas a parte
 vendor/
+
+# Inno Setup (jrsoftware.org), instalado à parte para gerar o instalador
+tools/InnoSetup7/

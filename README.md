@@ -149,6 +149,24 @@ dist\Katana\Katana.exe --selftest resultado.json
 
 O `--selftest` confere dentro do `.exe` se cada peça veio junto (interface, RNNoise, PortAudio, MP3, captura do PC, atalho, o processo do replay e a leitura dos dispositivos de som). `tests\exe_run.py` abre o `.exe` de verdade com os dois módulos ligados, sem tocar som.
 
+### Instalador
+
+```
+.venv\Scripts\python.exe installer\build.py dist\Katana
+```
+
+Gera `dist\Katana-Setup-vX.Y.Z.exe` ([Inno Setup 7](https://jrsoftware.org/isinfo.php)):
+- Instala só para o usuário, em `%LOCALAPPDATA%\Programs\Katana`, sem pedir administrador. Cria o atalho no Menu Iniciar e aparece em *Adicionar ou remover programas*.
+- Se o VB-Cable não estiver no PC, oferece instalar junto (só ele pede administrador, porque é um driver, e depois pede para reiniciar).
+- Atualizar é rodar o instalador novo por cima; ele recusa enquanto o Katana estiver aberto.
+- Desinstalar tira o programa, os atalhos e os caches. Configurações, replays e clipes ficam.
+
+Precisa de:
+- Inno Setup 7 em `tools\InnoSetup7`;
+- `VBCABLE_Driver_Pack46.zip` em `vendor\vbcable`, extraído em `vendor\vbcable\pack46`. O `build.py` confere o SHA-256 e que nada foi mudado.
+
+`tests\installer_test.py` instala, atualiza e desinstala numa pasta de teste, sem mexer no Katana que você usa nem no VB-Cable.
+
 ## Rodar a partir do código
 
 Requisitos: Windows 10/11, [Python 3.12+](https://www.python.org/downloads/) (marque *Add python.exe to PATH*).
@@ -200,6 +218,7 @@ tools/make_icon.py  gera o ícone
   - `tests\game_pause_test.py`: pausa e retoma programas de teste de verdade (cópias do Python), nunca os seus.
   - `tests\game_mode_test.py`: Modo Jogo com um jogo de mentira e dispositivos de som de mentira.
   - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
+  - `tests\installer_test.py`: o instalador de verdade numa pasta de teste.
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
 - `set KATANA_CLIPS_FAKE=1`: os Clipes gravam uma imagem de teste em vez da tela.
@@ -209,3 +228,5 @@ tools/make_icon.py  gera o ícone
 ## Licença
 
 [MIT](LICENSE). Feito por **[Samurai](https://github.com/samurai-rj)**.
+
+O instalador leva junto o **VB-Cable**, da VB-Audio ([www.vb-cable.com](https://www.vb-cable.com)), sem modificação, como a [licença da VB-Audio](https://vb-audio.com/Services/licensing.htm) permite. O VB-Cable é *donationware*: se ele for útil para você, apoie o autor.
