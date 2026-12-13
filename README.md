@@ -21,6 +21,8 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
 | 🧹 **Faxina honesta**: mostra o que ocupa espaço (temporários, caches de jogo, Discord, FiveM, clipes antigos), explica cada item e limpa só o que você marcar | ✅ pronto |
 | 🎮 **Modo Jogo**: quando um jogo abre em tela cheia, pausa os programas que você escolher, troca o perfil de áudio e liga o Overlay e os Clipes; quando ele fecha, volta tudo como estava | ✅ pronto |
+| 🔗 **Compartilhar clipes por link**: manda um clipe para a internet direto do Katana e devolve um link para colar no Discord ou no WhatsApp. Opcional: só sai do PC o clipe que você escolher | 🔬 em estudo |
+| 📦 **Instalador**: instala o Katana e o que ele precisa (como o VB-Cable) sozinho, sem baixar nada à mão; o Windows pede permissão uma vez, só para instalar | 🛠️ em desenvolvimento |
 
 ## 🎙️ Microfone Limpo
 
