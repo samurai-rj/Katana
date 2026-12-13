@@ -82,9 +82,17 @@ def run(out: str) -> int:
 
     def hotkey_ok():
         from .core.hotkeys import hotkeys
-        hid = hotkeys.register("ctrl+alt+f11", lambda: None)
-        hotkeys.unregister(hid)
-        return "RegisterHotKey ok"
+        # combinações raras, que nenhum módulo usa (um Katana aberto segura os atalhos dele)
+        last = None
+        for combo in ("ctrl+alt+shift+f12", "ctrl+alt+shift+f11", "ctrl+alt+shift+f10"):
+            try:
+                hid = hotkeys.register(combo, lambda: None)
+            except RuntimeError as e:
+                last = e
+                continue
+            hotkeys.unregister(hid)
+            return f"RegisterHotKey ok ({combo})"
+        raise last
     _check(r, "atalho global", hotkey_ok)
 
     def worker_ok():
