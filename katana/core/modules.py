@@ -79,6 +79,7 @@ class Module:
 CATEGORIES = [   # ordem e títulos dos quadros da tela Módulos
     {"id": "audio", "name": "Áudio", "desc": "Microfone, som do PC e dispositivos"},
     {"id": "video", "name": "Clipes e vídeo", "desc": "Gravação da tela e clipes do jogo"},
+    {"id": "game", "name": "Jogo", "desc": "Para quando você está jogando"},
     {"id": "other", "name": "Outros", "desc": ""},
 ]
 

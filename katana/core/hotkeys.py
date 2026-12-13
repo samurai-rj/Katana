@@ -110,7 +110,8 @@ def warning(combo: str) -> str:
 
 def taken_by(config, me: str, combo: str) -> str:
     """Nome do outro módulo do Katana que já usa essa combinação ("" se nenhum)."""
-    defaults = {"replay": ("Replay de Áudio", DEFAULT), "clips": ("Clipes", "ctrl+alt+f9")}
+    defaults = {"replay": ("Replay de Áudio", DEFAULT), "clips": ("Clipes", "ctrl+alt+f9"),
+                "fps_overlay": ("Overlay de FPS", "ctrl+alt+f11")}
     for mid, (name, dflt) in defaults.items():
         if mid == me:
             continue

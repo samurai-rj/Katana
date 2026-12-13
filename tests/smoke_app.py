@@ -78,14 +78,18 @@ def hwnd_katana():
 def driver(app: kapp.App) -> None:
     try:
         check("janela carregou", wait(lambda: app.loaded, 15))
-        check("interface renderizou 5 módulos (4 + teste)",
-              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 5))
+        check("interface renderizou 6 módulos (5 + teste)",
+              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 6))
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v" + __import__("katana").__version__), ver)
         cats = js(app, "[...document.querySelectorAll('#mods .cat')].map(c => c.querySelector('h2').textContent + ':' + "
                        "[...c.querySelectorAll('.mod h3')].map(h => h.textContent).join('|')).join(' / ')")
-        check("módulos separados em quadros (Áudio / Clipes e vídeo / Outros)",
-              cats and cats.startswith("Áudio:Microfone Limpo|Replay de Áudio|Perfis de Áudio / Clipes e vídeo:Clipes"), cats)
+        check("módulos separados em quadros (Áudio / Clipes e vídeo / Jogo / Outros)",
+              cats and cats.startswith("Áudio:Microfone Limpo|Replay de Áudio|Perfis de Áudio / Clipes e vídeo:Clipes"
+                                       " / Jogo:Overlay de FPS"), cats)
+        ico = js(app, "[...document.querySelectorAll('.mod')].some(m => m.querySelector('h3').textContent === 'Overlay de FPS' "
+                     "&& m.querySelector('.mod-ico').innerHTML.includes('M12 16.5l4-5'))")
+        check("Overlay de FPS com ícone próprio", ico, ico)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 

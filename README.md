@@ -18,7 +18,8 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | ⏪ **Replay de Áudio**: um atalho salva os últimos segundos (até 10 min) do som do PC (e da sua voz) em MP3 | ✅ pronto |
 | 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo, a call do Discord e a sua voz em faixas separadas | ✅ pronto |
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
-| 🎮 Modo Jogo, Overlay de FPS, Faxina honesta | planejado |
+| 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
+| 🎮 Modo Jogo, Faxina honesta | planejado |
 
 ## 🎙️ Microfone Limpo
 
@@ -88,6 +89,18 @@ Chega de abrir as configurações de som do Windows toda vez que troca o fone pe
 - Mostra qual perfil está ativo, mesmo se você trocou o som pelo próprio Windows.
 - Até 9 perfis. Não precisa de administrador.
 
+## 📊 Overlay de FPS
+
+Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos quadros mais lentos, que mostra os engasgos), o uso de **CPU** e de **GPU** (com temperatura nas placas NVIDIA).
+
+- Mede pelos eventos de desempenho do próprio Windows, o mesmo jeito do PresentMon e do CapFrameX: **nada entra no jogo**, então não há risco com anti-cheat.
+- Aparece só com jogo em tela cheia (ou sempre, no programa em primeiro plano, se preferir). Um atalho que você escolhe mostra e esconde.
+- Fica **fora dos clipes e gravações** (dá para ligar se quiser que apareça). Não pega o clique nem o foco do jogo.
+- Escolha o canto, o tamanho e o que mostrar.
+- Funciona em jogos em janela sem borda e na tela cheia normal do Windows 10/11. Em jogos com tela cheia *exclusiva* antiga, nenhuma janela aparece por cima.
+- Jogos DirectX 9 a 12 aparecem; alguns jogos OpenGL/Vulkan podem ficar sem FPS (CPU e GPU continuam).
+- Precisa que a sua conta esteja no grupo **Usuários de log de desempenho** do Windows. Se não estiver, o Katana avisa e mostra só CPU e GPU.
+
 ## Regras da casa
 
 - **Não desliga sua proteção.** Defender, Firewall, Windows Update e UAC ficam como estão.
@@ -129,6 +142,8 @@ katana/
     replay/         Replay de Áudio: worker.py (processo separado que guarda o som na memória)
     clips/          Clipes: recorder.py (FFmpeg gravando a tela em pedaços de 1 s + montagem do MP4)
     audio_profiles/ Perfis de Áudio: devworker.py (processo separado que fala com o Windows via pycaw)
+    fps_overlay/    Overlay de FPS: overlay.py (janela transparente por cima do jogo)
+  core/fps.py       FPS pelos eventos do Windows (ETW: Present do DXGI/D3D9) + CPU/GPU
   core/hotkeys.py   atalhos globais via RegisterHotKey
   core/webmem.py    janela escondida na bandeja devolve memória (~150 → ~80 MB)
 ui/                 interface (HTML/CSS/JS puro)
@@ -147,6 +162,7 @@ tools/make_icon.py  gera o ícone
   - `tests\profiles_real_noop.py`: troca o áudio do Windows de verdade para o mesmo estado atual (confere a troca sem mudar nada).
   - `tests\memory_idle.py`: mede a memória da janela aberta e escondida.
   - `tests\clips_sync.py`: monta clipes com imagem e som de teste e mede a sincronia (sem gravar a sua tela).
+  - `tests\fps_overlay_test.py`: contas de FPS com horários sintéticos e a janela do overlay conferida pelo Windows (sem print da tela).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
 - `set KATANA_CLIPS_FAKE=1`: os Clipes gravam uma imagem de teste em vez da tela.
