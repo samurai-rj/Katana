@@ -169,6 +169,36 @@ check("relatório diz quanto liberou", m.report.startswith("Liberou 6 KB (2 arqu
 check("arquivo novo ficou", keep_new.exists())
 check("depois de limpar, mede de novo (tudo zerado)",
       {r["id"]: r["size"] for r in m.settings()[0]["value"]["rows"]}.get("temp") == 0)
+# ---- registros do Windows: nunca marcados sozinhos, confirmação dupla, nunca salvos
+wer = mk(M / "win" / "local" / "Microsoft" / "Windows" / "WER" / "ReportArchive" / "r1" / "Report.wer", 700)
+m.set_setting("scan", True)
+wait(lambda: not m.scanning and m.items)
+rows = {r["id"]: r for r in m.settings()[0]["value"]["rows"]}
+check("relatórios de erro: desmarcados e marcados como registro", not rows["wer"]["checked"] and rows["wer"]["logs"]
+      and rows["wer"]["size"] == 700, rows["wer"])
+
+
+def refused(fn) -> bool:
+    try:
+        fn()
+        return False
+    except PermissionError:
+        return True
+
+
+check("marcar registro sem confirmação é recusado", refused(lambda: m.set_setting("toggle", {"id": "wer", "on": True}))
+      and "wer" not in m._logs_on)
+m.set_setting("toggle", {"id": "wer", "on": True, "confirmed": True})
+check("com a 1ª confirmação, marca", m.settings()[0]["value"]["selected"] >= 700)
+check("registro marcado NÃO fica salvo na configuração", "wer" not in m.cfg.get("checked", {}))
+check("limpar sem a 2ª confirmação é recusado e não apaga", refused(lambda: m.set_setting("clean", True)) and wer.exists())
+m.set_setting("clean", {"logs_ok": True})
+check("com as 2 confirmações, apaga", wait(lambda: not m.cleaning and not m.scanning and not wer.exists()), m.report)
+check("depois de limpar, volta desmarcado",
+      not {r["id"]: r for r in m.settings()[0]["value"]["rows"]}["wer"]["checked"])
+m2 = Cleanup(Config(), lambda: None)          # Katana aberto de novo: nunca vem marcado
+m2.items = m.items
+check("ao abrir de novo, registro desmarcado", not m2._is_on("wer", False))
 m.stop()
 
 print("\nRESULTADO:", "OK" if ok else "FALHOU")

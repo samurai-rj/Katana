@@ -106,7 +106,8 @@ Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos
 
 Mostra **quanto** cada coisa ocupa, **o que é** e **o que acontece se limpar**. Você marca, confere a lista e confirma.
 
-- **Marcados de fábrica** (não atrapalham nada): temporários parados há mais de 1 dia, relatórios de erro do Windows e sobras do Katana.
+- **Marcados de fábrica** (não atrapalham nada): temporários parados há mais de 1 dia e sobras do Katana.
+- **Registros do Windows** (relatórios de erro): nunca vêm marcados e pedem **duas confirmações**, uma ao marcar e outra ao limpar. A marcação não fica salva.
 - **Desmarcados de fábrica** (você decide): caches de shaders do DirectX, NVIDIA e AMD (os jogos refazem, mas podem engasgar na primeira vez), miniaturas do Explorer, cache do Discord, cache do FiveM, clipes e replays com mais de 30 dias (vão para a **Lixeira**) e a própria Lixeira (essa apaga de vez).
 - Discord e FiveM só limpam **com eles fechados**. Arquivo em uso fica onde está e aparece no relatório.
 - Nunca sai das pastas da lista (não segue atalhos nem junções) e não precisa de administrador.

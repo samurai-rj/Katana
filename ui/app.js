@@ -336,7 +336,16 @@ function makeCleanup(mid, el) {
   $(".cl-scan", el).addEventListener("click", (e) => { e.preventDefault(); act("scan", true); });
   $(".cl-list", el).addEventListener("change", (e) => {
     const i = e.target.closest("input[data-id]");
-    if (i) act("toggle", { id: i.dataset.id, on: i.checked });
+    if (!i) return;
+    if (i.dataset.logs && i.checked) {
+      const name = i.closest(".cl-row").querySelector(".cl-name").textContent;
+      const ok = confirm(`Marcar "${name}"?\n\nSão registros do Windows (confirmação 1 de 2). ` +
+        "Apagar não muda nada no uso do PC, mas some o histórico que ajuda a descobrir por que algo travou, " +
+        "e não dá para recuperar.\n\nVocê vai confirmar de novo na hora de limpar.");
+      if (!ok) { i.checked = false; return; }
+      return act("toggle", { id: i.dataset.id, on: true, confirmed: true });
+    }
+    act("toggle", { id: i.dataset.id, on: i.checked });
   });
   $(".cl-go", el).addEventListener("click", (e) => {
     e.preventDefault();
@@ -344,9 +353,17 @@ function makeCleanup(mid, el) {
     if (!v) return;
     const sel = v.rows.filter((r) => r.checked && !r.busy && r.count);
     if (!sel.length) return toast("Marque o que quer limpar");
-    const lines = sel.map((r) => `• ${r.name}: ${r.size_text}${r.permanent ? " (apaga de vez)" : r.recycle ? " (vai para a Lixeira)" : ""}`);
+    const lines = sel.map((r) => `• ${r.name}: ${r.size_text}${r.logs ? " (registro do Windows, apaga de vez)" : r.permanent ? " (apaga de vez)" : r.recycle ? " (vai para a Lixeira)" : ""}`);
     const msg = `Limpar agora?\n\n${lines.join("\n")}\n\nTotal: ${v.selected_text}. Arquivos em uso ficam onde estão.`;
-    if (confirm(msg)) act("clean", true);
+    if (!confirm(msg)) return;
+    const logs = sel.filter((r) => r.logs);
+    if (logs.length) {
+      const again = "Confirmação 2 de 2: apagar de vez estes registros do Windows?\n\n" +
+        logs.map((r) => `• ${r.name}: ${r.size_text}`).join("\n") + "\n\nNão dá para recuperar depois.";
+      if (!confirm(again)) return toast("Nada foi apagado");
+      return act("clean", { logs_ok: true });
+    }
+    act("clean", true);
   });
   return el;
 }
@@ -385,12 +402,19 @@ function updateCleanup(el, f) {
   for (const r of v.rows) {
     const row = document.createElement("label");
     const off = !!r.busy || !r.count || busy;
-    row.className = "cl-row" + (off ? " off" : "") + (r.permanent ? " perm" : "");
+    row.className = "cl-row" + (off ? " off" : "") + (r.permanent || r.logs ? " perm" : "");
     row.innerHTML = `<span class="switch small"><input type="checkbox"><i></i></span>
       <div class="cl-info"><div class="cl-head"><b class="cl-name"></b><span class="cl-size"></span></div>
       <div class="cl-what"></div><div class="cl-after"></div><div class="cl-busy"></div></div>`;
     const cb = $("input", row);
     cb.dataset.id = r.id;
+    if (r.logs) {
+      cb.dataset.logs = 1;
+      const tag = document.createElement("span");
+      tag.className = "cl-tag";
+      tag.textContent = "REGISTRO DO WINDOWS";
+      $(".cl-head", row).insertBefore(tag, $(".cl-size", row));
+    }
     cb.checked = r.checked;
     cb.disabled = off;
     $(".cl-name", row).textContent = r.name;

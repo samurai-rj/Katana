@@ -321,6 +321,35 @@ def driver(app: kapp.App) -> None:
         check("Limpar apaga e mostra o relatório",
               wait(lambda: not old.exists() and js(app, f"{fcard}.querySelector('.cl-report').textContent")
                    .startswith("Liberou 3 KB"), 8), js(app, f"{fcard}.querySelector('.cl-report').textContent"))
+        # registros do Windows: 2 confirmações na tela (o confirm() do navegador é trocado por um contador)
+        wer = TMP / "win" / "local" / "Microsoft" / "Windows" / "WER" / "ReportArchive" / "r1" / "Report.wer"
+        wer.parent.mkdir(parents=True, exist_ok=True)
+        wer.write_bytes(b"x" * 700)
+        js(app, f"{fcard}.querySelector('.cl-scan').click()")
+        wait(lambda: not fx.scanning and js(app, f"!{fcard}.querySelector('.cl-scan').disabled"), 8)
+        werbox = f"[...{fcard}.querySelectorAll('.cl-row input')].find(i => i.dataset.id === 'wer')"
+        check("relatórios de erro aparecem desmarcados e com aviso de registro",
+              js(app, f"!{werbox}.checked && {werbox}.closest('.cl-row').querySelector('.cl-tag')?.textContent") ==
+              "REGISTRO DO WINDOWS")
+        js(app, "window._asks = []; window.confirm = (m) => { window._asks.push(m); return false; }")
+        js(app, f"{werbox}.click()")
+        time.sleep(0.6)
+        check("cancelar a 1ª confirmação deixa desmarcado", "wer" not in fx._logs_on and
+              js(app, f"!{werbox}.checked && window._asks.length === 1 && window._asks[0].includes('1 de 2')"))
+        js(app, "window._asks = []; window.confirm = (m) => { window._asks.push(m); return true; }")
+        js(app, f"{werbox}.click()")
+        check("aceitar a 1ª marca o registro", wait(lambda: "wer" in fx._logs_on, 3))
+        wait(lambda: js(app, f"!{fcard}.querySelector('.cl-go').disabled"), 3)
+        js(app, "window._asks = []; window.confirm = (m) => { window._asks.push(m); return window._asks.length < 2; }")
+        js(app, f"{fcard}.querySelector('.cl-go').click()")
+        time.sleep(0.8)
+        check("Limpar pede 2 confirmações; cancelar a 2ª não apaga nada",
+              wer.exists() and js(app, "window._asks.length === 2 && window._asks[1].includes('2 de 2')"),
+              js(app, "window._asks.length"))
+        js(app, "window._asks = []; window.confirm = (m) => { window._asks.push(m); return true; }")
+        js(app, f"{fcard}.querySelector('.cl-go').click()")
+        check("com as 2 confirmações, apaga e desmarca", wait(lambda: not wer.exists() and not fx.cleaning, 8)
+              and wait(lambda: "wer" not in fx._logs_on, 3))
         js_call(app, "window.pywebview.api.set_module('cleanup', false)")
 
         # liga o módulo de teste pela interface

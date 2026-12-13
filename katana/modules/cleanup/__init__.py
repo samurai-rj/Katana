@@ -44,6 +44,7 @@ class Cleanup(Module):
         self.scanned_at = 0.0
         self.report = ""
         self._lock = threading.Lock()
+        self._logs_on: set[str] = set()      # registros do Windows marcados: só nesta sessão, nunca salvo
 
     # ------------------------------------------------------------ itens
     def _katana_dirs(self) -> dict:
@@ -53,7 +54,12 @@ class Cleanup(Module):
     def _checked(self) -> dict:
         return self.cfg.setdefault("checked", {})
 
+    def _logs_ids(self) -> set[str]:
+        return {it.id for it in self.items if it.logs}
+
     def _is_on(self, iid: str, default: bool) -> bool:
+        if iid in self._logs_ids():
+            return iid in self._logs_on
         return bool(self._checked().get(iid, default))
 
     # ------------------------------------------------------------ ligar/desligar (não há nada rodando)
@@ -89,7 +95,11 @@ class Cleanup(Module):
             self.scanning = False
             self.notify_changed()
 
-    def clean(self) -> None:
+    def clean(self, logs_ok: bool = False) -> None:
+        logs = [it for it in self.items if it.logs and it.id in self._logs_on and it.count and not it.busy]
+        if logs and not logs_ok:
+            raise PermissionError("Confirme de novo a limpeza dos registros do Windows: "
+                                  + ", ".join(it.name for it in logs))
         with self._lock:
             if self.scanning or self.cleaning or not self.items:
                 return
@@ -124,6 +134,7 @@ class Cleanup(Module):
             self.report = f"Parou no meio: {e}"
         finally:
             self.cleaning = False
+            self._logs_on.clear()                       # registro do Windows nunca fica marcado depois
             self.notify_changed()
         self.analyze(keep_report=True)                  # mostra como ficou, sem sumir com o "Liberou ..."
 
@@ -153,7 +164,7 @@ class Cleanup(Module):
         for it in self.items:
             rows.append({"id": it.id, "name": it.name, "what": it.what, "after": it.after, "size": it.size,
                          "size_text": sc.human(it.size), "count": it.count, "busy": it.busy,
-                         "checked": self._is_on(it.id, it.default), "recycle": it.recycle})
+                         "checked": self._is_on(it.id, it.default), "recycle": it.recycle, "logs": it.logs})
         if self.items:
             rows.append({"id": "recycle", "name": "Lixeira", "what": "O que você já apagou e foi para a Lixeira.",
                          "after": "Apaga de vez: não dá para recuperar depois.", "size": self.recycle[0],
@@ -172,8 +183,14 @@ class Cleanup(Module):
             iid, on = str(value["id"]), bool(value["on"])
             if iid != "recycle" and iid not in {it.id for it in self.items}:
                 raise KeyError(iid)
+            if iid in self._logs_ids():
+                if on and not (isinstance(value, dict) and value.get("confirmed")):
+                    raise PermissionError("Marcar registros do Windows precisa de confirmação")
+                (self._logs_on.add if on else self._logs_on.discard)(iid)
+                self._checked().pop(iid, None)          # nunca guarda marcado na configuração
+                return
             self._checked()[iid] = on
         elif key == "clean":
-            self.clean()
+            self.clean(logs_ok=isinstance(value, dict) and bool(value.get("logs_ok")))
         else:
             raise KeyError(key)

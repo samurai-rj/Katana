@@ -36,6 +36,7 @@ class Item:
     recycle: bool = False             # manda para a Lixeira em vez de apagar
     exts: tuple[str, ...] = ()        # só estes tipos de arquivo (clipes/replays)
     blocked_by: tuple[str, ...] = ()  # programas que precisam estar fechados
+    logs: bool = False                # registros do Windows: nunca marcado sozinho, confirmação dupla
     # resultado da análise
     size: int = 0
     count: int = 0
@@ -68,9 +69,10 @@ def build(base: dict[str, Path] | None = None, katana: dict[str, Path] | None = 
              "Nada: só entram os que não mudam há mais de 1 dia (os de agora ficam).",
              [b["TEMP"]], default=True, min_age=DAY),
         Item("wer", "Relatórios de erro do Windows",
-             "Relatórios de programas que travaram, já enviados à Microsoft ou que nunca serão usados.",
-             "Nada no uso do PC.",
-             [L / "Microsoft" / "Windows" / "WER" / d for d in ("ReportArchive", "ReportQueue", "Temp")], default=True),
+             "Registros do Windows sobre programas que travaram (o que travou, quando e por quê).",
+             "Não muda nada no uso do PC, mas some o histórico que ajuda a descobrir por que algo travou. "
+             "Não dá para recuperar depois. Pede confirmação duas vezes.",
+             [L / "Microsoft" / "Windows" / "WER" / d for d in ("ReportArchive", "ReportQueue", "Temp")], logs=True),
         Item("dx", "Cache de shaders do DirectX", "Efeitos visuais dos jogos já preparados pelo Windows.", SHADER_AFTER,
              [L / "D3DSCache"]),
         Item("nvidia", "Cache de shaders da NVIDIA", "Efeitos visuais dos jogos já preparados pelo driver NVIDIA.",
