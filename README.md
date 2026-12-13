@@ -106,7 +106,7 @@ Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos
 
 Abriu o jogo, o Katana se arruma sozinho; fechou o jogo, tudo volta como estava.
 
-- **Ao abrir um jogo em tela cheia:** troca para o Perfil de Áudio que você escolher e liga o Overlay de FPS e/ou os Clipes.
+- **Ao abrir um jogo em tela cheia** (ou se ele já estiver aberto quando você liga o Modo Jogo, mesmo com outro programa na frente): troca para o Perfil de Áudio que você escolher e liga o Overlay de FPS e/ou os Clipes.
 - **Ao fechar o jogo:** desliga só o que ele mesmo ligou e devolve o som de antes, inclusive o dispositivo de comunicação que o Discord usa. Alt+Tab não desfaz nada: só conta quando o jogo fecha de verdade.
 - Se você mexer no som durante o jogo, ele respeita e não volta o som por cima da sua mudança.
 - **Por jogo:** cada jogo aparece sozinho na lista na primeira vez que abre. Dá para desligar o Modo Jogo num jogo ou escolher outro perfil só para ele.

@@ -43,8 +43,30 @@ class Clips(Stub):
     id, name = "clips", "Clipes"
 
 
+# ---- a detecção em si (Windows simulado): o jogo não precisa estar na frente
+from katana.core import procloop as _pl  # noqa: E402
+_orig = (_pl.foreground_game, _pl.snapshot, _pl.fullscreen_games)
+W = {"fg": None, "procs": {}, "full": []}
+_pl.foreground_game = lambda: W["fg"]
+_pl.snapshot = lambda: {pid: (0, n) for pid, n in W["procs"].items()}
+_pl.fullscreen_games = lambda: list(W["full"])
+D = gm._detect
+check("nada aberto: nenhum jogo", D(set(), set()) is None)
+W["procs"] = {10: "FiveM_b3889_GTAProcess.exe", 11: "Discord.exe"}
+W["full"] = [(10, "FiveM_b3889_GTAProcess.exe")]
+check("jogo em tela cheia aberto, mas você no Discord: detecta", D(set(), set()) == (10, "FiveM_b3889_GTAProcess.exe"))
+W["full"] = []
+check("jogo conhecido pelo processo (ex.: minimizado)", D({"fivem_gtaprocess.exe"}, set()) == (10, "FiveM_b3889_GTAProcess.exe"))
+check("jogo novo minimizado não conta (só a janela de tela cheia revela um jogo novo)", D(set(), set()) is None)
+W["fg"] = (20, "eldenring.exe")
+check("o da frente vem primeiro", D({"fivem_gtaprocess.exe"}, set()) == (20, "eldenring.exe"))
+check("desligado na lista é pulado (vai para o próximo)",
+      D({"fivem_gtaprocess.exe"}, {"eldenring.exe"}) == (10, "FiveM_b3889_GTAProcess.exe"))
+check("FiveM desligado: ignora também pelo processo", D(set(), {"fivem_gtaprocess.exe", "eldenring.exe"}) is None)
+_pl.foreground_game, _pl.snapshot, _pl.fullscreen_games = _orig
+
 GAME = {"now": None, "alive": set()}
-gm.GameMode.detect = staticmethod(lambda: GAME["now"])
+gm.GameMode.detect = staticmethod(lambda *a: GAME["now"])
 gm.GameMode.alive = staticmethod(lambda pid: pid in GAME["alive"])
 
 

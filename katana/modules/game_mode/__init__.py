@@ -37,9 +37,23 @@ def pretty(exe: str) -> str:
     return n.replace("_", " ")
 
 
-def _detect():
+def _detect(known: set[str], off: set[str]):
+    """(pid, exe) do jogo aberto, ou None. Não precisa estar na frente: dá para ligar o Modo Jogo com o jogo já
+    aberto e você no Discord. Ordem: jogo em primeiro plano; jogo já conhecido (da lista) com o processo aberto;
+    qualquer janela de jogo em tela cheia aberta. Jogos desligados na lista são pulados."""
     from ...core import procloop
-    return procloop.foreground_game()
+    fg = procloop.foreground_game()
+    if fg and game_key(fg[1]) not in off:
+        return fg
+    if known:
+        for pid, (_, name) in procloop.snapshot().items():
+            k = game_key(name)
+            if k in known and k not in off:
+                return pid, name
+    for pid, name in procloop.fullscreen_games():
+        if game_key(name) not in off:
+            return pid, name
+    return None
 
 
 def _alive(pid: int) -> bool:
@@ -123,12 +137,13 @@ class GameMode(Module):
                 if not self.alive(self.session["pid"]):
                     self._end(f"{self.session['name']} fechou")
                 return
-            g = self.detect()
+            games = self._games()
+            off = {k for k, v in games.items() if not v.get("on", True)}
+            g = self.detect(set(games) - off, off)
             if not g:
                 return
             pid, exe = g
             key = game_key(exe)
-            games = self._games()
             if key not in games:
                 games[key] = {"name": pretty(exe), "on": True, "profile": "default", "first": time.time()}
                 self.config.save()

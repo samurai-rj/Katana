@@ -236,7 +236,7 @@ NOT_GAMES = {
     "msedge.exe", "chrome.exe", "firefox.exe", "opera.exe", "opera_gx.exe", "brave.exe", "vivaldi.exe",
     "discord.exe", "spotify.exe", "vlc.exe", "mpv.exe", "potplayermini64.exe", "wmplayer.exe", "applicationframehost.exe",
     "python.exe", "pythonw.exe", "katana.exe", "claude.exe", "code.exe", "obs64.exe", "medal.exe", "steamwebhelper.exe",
-    "taskmgr.exe", "textinputhost.exe", "msedgewebview2.exe",
+    "taskmgr.exe", "textinputhost.exe", "msedgewebview2.exe", "nvidia overlay.exe", "gamebar.exe",
 }
 
 
@@ -285,6 +285,52 @@ def foreground_game() -> tuple[int, str] | None:
     m = mi.rcMonitor
     covers = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
     return (pid.value, name) if covers else None
+
+
+def fullscreen_games() -> list[tuple[int, str]]:
+    """Jogos em tela cheia abertos AGORA, mesmo que outro programa esteja na frente (ex.: você foi para o Discord).
+    Mesma regra do foreground_game (cobre o monitor inteiro, sem barra de título, fora da lista NOT_GAMES), mais:
+    visível, não minimizada, não escondida pelo Windows (cloaked) e não é janela de ferramenta (overlays)."""
+    found: list[tuple[int, str]] = []
+    me = os.getpid()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        try:
+            if not _u32.IsWindowVisible(hwnd) or _u32.IsIconic(hwnd):
+                return True
+            if _u32.GetWindowLongW(hwnd, -20) & 0x80:                    # WS_EX_TOOLWINDOW
+                return True
+            style = _u32.GetWindowLongW(hwnd, -16)
+            if style & 0x00C00000 == 0x00C00000:
+                return True
+            cloaked = ctypes.c_int(0)
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 14, byref(cloaked), 4)   # DWMWA_CLOAKED
+            if cloaked.value:
+                return True
+            r = wintypes.RECT()
+            if not _u32.GetWindowRect(hwnd, byref(r)):
+                return True
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(mi)
+            if not _u32.GetMonitorInfoW(_u32.MonitorFromWindow(hwnd, 2), byref(mi)):
+                return True
+            m = mi.rcMonitor
+            if not (r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom):
+                return True
+            pid = wintypes.DWORD()
+            _u32.GetWindowThreadProcessId(hwnd, byref(pid))
+            if not pid.value or pid.value == me:
+                return True
+            name = _proc_name(pid.value)
+            if name and name.lower() not in NOT_GAMES and (pid.value, name) not in found:
+                found.append((pid.value, name))
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    _u32.EnumWindows(each, 0)
+    return found
 
 
 DISCORDS = {"discord.exe", "discordptb.exe", "discordcanary.exe"}

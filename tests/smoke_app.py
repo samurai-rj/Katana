@@ -354,7 +354,7 @@ def driver(app: kapp.App) -> None:
 
         # ---------------- Modo Jogo (a detecção fica desligada: um jogo seu aberto não pode mexer no teste)
         from katana.modules import game_mode as kgm
-        kgm.GameMode.detect = staticmethod(lambda: None)
+        kgm.GameMode.detect = staticmethod(lambda *a: None)
         gmm = app.registry.modules["game_mode"]
         gcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Modo Jogo')"
         check("Modo Jogo com ícone próprio", js(app, f"{gcard}.querySelector('.mod-ico').innerHTML.includes('M8 10.5v3')"))
