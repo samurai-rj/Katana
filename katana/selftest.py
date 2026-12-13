@@ -161,6 +161,46 @@ def run(out: str) -> int:
 
     _check(r, "som do jogo (captura por programa)", procloop_ok)
 
+    def fps_ok():
+        from .core import fps
+        from .modules.fps_overlay.overlay import render
+        img = render([("1% low", "100"), ("CPU", "10%")], "144", 1.0)
+        sysr = fps.System().read()
+        m = fps.Monitor()
+        try:
+            m.start()
+            etw = "eventos do Windows ok"
+        except PermissionError:
+            etw = "sem o grupo Usuários de log de desempenho (mostra só CPU/GPU)"
+        finally:
+            m.stop()
+        return {"desenho": list(img.size), "etw": etw, "cpu": sysr.get("cpu") is not None}
+
+    _check(r, "overlay de FPS (ETW + desenho)", fps_ok)
+
+    def cleanup_ok():
+        import tempfile
+        from .modules.cleanup import scan as sc
+        root = Path(tempfile.mkdtemp(prefix="katana-selftest-"))
+        base = {k: root / k.lower() for k in ("TEMP", "LOCAL", "ROAMING", "LOCALLOW")}
+        (base["TEMP"]).mkdir(parents=True)
+        f = base["TEMP"] / "a.tmp"
+        f.write_bytes(b"x" * 100)
+        old = time.time() - 3 * 86400
+        os.utime(f, (old, old))
+        items = sc.build(base)
+        sc.scan(items)
+        temp = next(i for i in items if i.id == "temp")
+        sc.recycle_bin()                       # só lê o tamanho da Lixeira
+        freed, _, _ = sc.clean(temp, lambda p: None)
+        import shutil
+        shutil.rmtree(root, ignore_errors=True)
+        if freed != 100:
+            raise RuntimeError(f"liberou {freed} em vez de 100")
+        return f"{len(items)} itens, medir e limpar numa pasta de teste ok"
+
+    _check(r, "faxina (medir e limpar numa pasta de teste)", cleanup_ok)
+
     summary = {"version": __version__, "frozen": paths.FROZEN, "exe": sys.executable,
                "ok": all(v["ok"] for v in r.values()), "checks": r}
     Path(out).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
