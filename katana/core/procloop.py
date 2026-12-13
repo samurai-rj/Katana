@@ -108,9 +108,107 @@ class _PropVariant(ctypes.Structure):
                 ("blob", _Blob)]
 
 
-class ProcessCapture:
-    """Som de um processo (INCLUDE) ou de tudo menos ele (EXCLUDE), em float32 estéreo 48 kHz.
+class _Capture:
+    """Leitura comum: float32 estéreo 48 kHz, com o horário que o Windows informa para cada pacote.
     read() devolve (amostras, instante_da_última_amostra_em_time.monotonic) ou (None, None)."""
+
+    _corr: float | None = None
+
+    def _setup(self, ac, loopback: bool) -> None:
+        self.ac = ac
+        fmt = WAVEFORMATEX(3, 2, SR, SR * 8, 8, 32, 0)          # IEEE float, estéreo: sem perder detalhe em som baixo
+        self.ev = _k32.CreateEventW(None, False, False, None)
+        LOOPBACK, EVENT, AUTOCONV, SRCQ = 0x00020000, 0x00040000, 0x80000000, 0x08000000
+        self.ac.Initialize(0, (LOOPBACK if loopback else 0) | EVENT | AUTOCONV | SRCQ, 2_000_000, 0, byref(fmt), None)
+        self.ac.SetEventHandle(self.ev)
+        self.cap = ctypes.cast(self.ac.GetService(byref(IAudioCaptureClient._iid_)), POINTER(IAudioCaptureClient))
+        self.ac.Start()
+
+    def read(self, wait_ms: int = 100):
+        _k32.WaitForSingleObject(self.ev, wait_ms)
+        chunks, t_end = [], None
+        while self.cap.GetNextPacketSize():
+            data, frames, flags, _, qpc = self.cap.GetBuffer()
+            if frames:
+                if flags & 0x2:                                   # AUDCLNT_BUFFERFLAGS_SILENT
+                    x = np.zeros((frames, 2), np.float32)
+                else:
+                    x = np.ctypeslib.as_array(ctypes.cast(data, POINTER(ctypes.c_float)), (frames, 2)).copy()
+                chunks.append(x)
+                # qpc vem em unidades de 100 ns do relógio de alta precisão (o mesmo do time.monotonic)
+                t_end = qpc * 1e-7 + frames / SR if qpc else None
+            self.cap.ReleaseBuffer(frames)
+        import time
+        if chunks and t_end is None:
+            t_end = time.monotonic()
+        if not chunks:
+            return None, None
+        # alguns drivers (ex.: fone USB com Xear) mandam o horário com lixo na parte alta: um deslocamento fixo de
+        # um múltiplo exato de 2^32 unidades (~429 s cada). Tira esse múltiplo e o horário fica certo. Se o
+        # deslocamento for outro, ancora pelo pacote mais "em dia" (perde só a latência do driver, uns ms)
+        if self._corr is None:
+            d = t_end - time.monotonic()
+            if abs(d) > 1.0:
+                k = round(d * 1e7 / 2**32)
+                exact = abs(d * 1e7 - k * 2**32) < 1e6
+                self._corr = (k * 2**32 * 1e-7, exact)
+        if self._corr is not None:
+            c, exact = self._corr
+            if not exact:
+                c = max(c, t_end - time.monotonic())
+                self._corr = (c, False)
+            t_end -= c
+        return np.vstack(chunks), t_end
+
+    def close(self) -> None:
+        try:
+            self.ac.Stop()
+        except Exception:
+            pass
+
+
+class EndpointCapture(_Capture):
+    """Som de um dispositivo inteiro com o horário do Windows: o que a saída padrão toca (loopback=True) ou o
+    microfone (loopback=False; name = parte do nome, "" = o padrão). Diferente da captura comum, que anota a
+    hora em que o pedaço CHEGA (escorrega quando o Windows atrasa ou perde pedaços)."""
+
+    def __init__(self, loopback: bool, name: str = "") -> None:
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities
+        en = AudioUtilities.GetDeviceEnumerator()
+        flow = 0 if loopback else 1                              # eRender / eCapture
+        dev = None
+        if name:
+            col = en.EnumAudioEndpoints(flow, 1)
+            for i in range(col.GetCount()):
+                d = col.Item(i)
+                fn = AudioUtilities.CreateDevice(d).FriendlyName or ""
+                if fn == name or name.lower() in fn.lower():
+                    dev = d
+                    break
+        if dev is None:
+            dev = en.GetDefaultAudioEndpoint(flow, 0)
+            if not loopback and "cable" in (AudioUtilities.CreateDevice(dev).FriendlyName or "").lower():
+                col = en.EnumAudioEndpoints(flow, 1)        # o padrão é o cabo virtual: pega o 1º mic de verdade
+                for i in range(col.GetCount()):
+                    d = col.Item(i)
+                    if "cable" not in (AudioUtilities.CreateDevice(d).FriendlyName or "").lower():
+                        dev = d
+                        break
+        self.dev_id = dev.GetId()
+        self.name = AudioUtilities.CreateDevice(dev).FriendlyName or ""
+        ac = dev.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
+        self._setup(ac, loopback)
+
+    @staticmethod
+    def default_id(loopback: bool) -> str:
+        from pycaw.pycaw import AudioUtilities
+        return AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0 if loopback else 1, 0).GetId()
+
+
+class ProcessCapture(_Capture):
+    """Som de um processo (INCLUDE) ou de tudo menos ele (EXCLUDE), em float32 estéreo 48 kHz."""
 
     def __init__(self, pid: int, mode: int = INCLUDE) -> None:
         comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
@@ -129,44 +227,7 @@ class ProcessCapture:
         res, unk = op.GetActivateResult()
         if res:
             raise OSError(f"ativação falhou {res & 0xffffffff:#x}")
-        self.ac = unk.QueryInterface(IAudioClient)
-        fmt = WAVEFORMATEX(3, 2, SR, SR * 8, 8, 32, 0)          # IEEE float, estéreo: sem perder detalhe em som baixo
-        self.ev = _k32.CreateEventW(None, False, False, None)
-        LOOPBACK, EVENT, AUTOCONV, SRCQ = 0x00020000, 0x00040000, 0x80000000, 0x08000000
-        self.ac.Initialize(0, LOOPBACK | EVENT | AUTOCONV | SRCQ, 2_000_000, 0, byref(fmt), None)
-        self.ac.SetEventHandle(self.ev)
-        self.cap = ctypes.cast(self.ac.GetService(byref(IAudioCaptureClient._iid_)), POINTER(IAudioCaptureClient))
-        self.ac.Start()
-        qf = ctypes.c_longlong()
-        _k32.QueryPerformanceFrequency(byref(qf))
-        self.qpc_freq = qf.value
-
-    def read(self, wait_ms: int = 100):
-        _k32.WaitForSingleObject(self.ev, wait_ms)
-        chunks, t_end = [], None
-        while self.cap.GetNextPacketSize():
-            data, frames, flags, _, qpc = self.cap.GetBuffer()
-            if frames:
-                if flags & 0x2:                                   # AUDCLNT_BUFFERFLAGS_SILENT
-                    x = np.zeros((frames, 2), np.float32)
-                else:
-                    x = np.ctypeslib.as_array(ctypes.cast(data, POINTER(ctypes.c_float)), (frames, 2)).copy()
-                chunks.append(x)
-                # qpc vem em unidades de 100 ns do relógio de alta precisão (o mesmo do time.monotonic)
-                t_end = qpc * 1e-7 + frames / SR if qpc else None
-            self.cap.ReleaseBuffer(frames)
-        if chunks and t_end is None:
-            import time
-            t_end = time.monotonic()
-        if not chunks:
-            return None, None
-        return np.vstack(chunks), t_end
-
-    def close(self) -> None:
-        try:
-            self.ac.Stop()
-        except Exception:
-            pass
+        self._setup(unk.QueryInterface(IAudioClient), True)
 
 
 # ---------------------------------------------------------------- qual é o jogo
@@ -224,6 +285,64 @@ def foreground_game() -> tuple[int, str] | None:
     m = mi.rcMonitor
     covers = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
     return (pid.value, name) if covers else None
+
+
+DISCORDS = {"discord.exe", "discordptb.exe", "discordcanary.exe"}
+
+
+def discord_root() -> int:
+    """pid do Discord "principal" (o pai de todos os processos dele), ou 0 se não estiver aberto."""
+    import psutil
+    found = {}
+    for p in psutil.process_iter(["pid", "ppid", "name"]):
+        n = (p.info["name"] or "").lower()
+        if n in DISCORDS:
+            found[p.info["pid"]] = p.info["ppid"]
+    roots = [pid for pid, ppid in found.items() if ppid not in found]
+    return min(roots) if roots else 0
+
+
+def ancestors(pid: int, limit: int = 12) -> list[int]:
+    import psutil
+    out = []
+    try:
+        p = psutil.Process(pid)
+        for _ in range(limit):
+            p = p.parent()
+            if p is None:
+                break
+            out.append(p.pid)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+VIRTUAL = ("cable", "vb-audio", "voicemeeter", "voicemod", "virtual")
+
+
+def audio_pids() -> tuple[set[int], set[int]]:
+    """(programas tocando som em saídas de verdade, programas tocando em cabos virtuais).
+
+    O Windows entrega à captura por programa o som do programa em QUALQUER saída. Quem manda som para um cabo
+    virtual (StreamDeck, Microfone Limpo, Voicemeeter...) está mandando a SUA voz para o Discord: esses ficam
+    de fora, senão a sua voz entraria duas vezes no clipe."""
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import AudioUtilities, IAudioSessionControl2, IAudioSessionManager2
+    real, virt = set(), set()
+    col = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 1)      # saídas ativas
+    for i in range(col.GetCount()):
+        try:
+            dev = col.Item(i)
+            name = (AudioUtilities.CreateDevice(dev).FriendlyName or "").lower()
+            mgr = dev.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
+            se = mgr.GetSessionEnumerator()
+            for j in range(se.GetCount()):
+                pid = se.GetSession(j).QueryInterface(IAudioSessionControl2).GetProcessId()
+                if pid:
+                    (virt if any(v in name for v in VIRTUAL) else real).add(int(pid))
+        except Exception:  # noqa: BLE001
+            continue
+    return real, virt
 
 
 def alive(pid: int) -> bool:

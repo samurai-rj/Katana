@@ -7,9 +7,12 @@ Protocolo (uma linha por comando, pelo stdin):
     mic <nome>|-              escolhe o microfone ('-' = sem microfone)
     keep <segs>               quanto tempo guardar na memória (o que já estava guardado continua)
     dump <segs> <mic 0|1> <ganho_mic> <caminho>   ->  ok <segs_reais> | err <motivo>
-    games 1|0                 Clipes: liga/desliga a separação do som do jogo (captura por programa)
+    games 1|0                 Clipes: liga/desliga a separação do som do jogo e do Discord (captura por programa)
     tracks <t0> <t1> <ganho_mic> <pasta> <mic 0|1>   (Clipes: faixas separadas, por horário)
-        -> ok <dur> <dB_jogo> <dB_outros> <dB_mic> <tem_jogo 0|1>; grava na pasta mix.wav, game.wav, other.wav, mic.wav
+        -> ok <dur> <dB_jogo> <dB_outros> <dB_mic> <tem_jogo 0|1> <dB_discord> <tem_discord 0|1>
+        grava na pasta mix.wav, game.wav, other.wav, discord.wav, mic.wav
+O worker avisa também:  discord on | discord off  (Clipes: Discord aberto e separado)
+O worker avisa também:  discord on | discord off  (Clipes: Discord aberto e separado)
     quit
 O worker também manda sozinho, ~10x/s:  lv <segs_na_memória> <db_pc> <db_mic>
 e, quando o jogo muda:  game <nome.exe> | game -
@@ -48,7 +51,14 @@ class Ring:
         self.lock = threading.Lock()
 
     def put(self, x: np.ndarray, t_end: float | None = None) -> None:
-        """t_end: instante (time.monotonic) da última amostra, quando o Windows informa; senão 'agora'."""
+        """t_end: instante (time.monotonic) da última amostra, quando o Windows informa; senão 'agora'.
+        Com t_end, se faltou um pedaço (o Windows perdeu ou atrasou), o buraco vira silêncio no lugar certo
+        em vez de "encolher" o tempo (o que deixaria o som adiantado em relação ao vídeo)."""
+        if t_end is not None and self.filled:
+            gap = (t_end - len(x) / SR) - self.last
+            if 0.004 < gap < 5:
+                self.put(np.zeros((int(round(gap * SR)), self.buf.shape[1]), np.float32), t_end - len(x) / SR)
+                self.db = -120.0
         if len(x):
             self.db = 20 * np.log10(float(np.sqrt(np.mean(x * x))) + 1e-9)
         x = np.clip(x * 32767, -32768, 32767).astype(np.int16)
@@ -113,18 +123,78 @@ class Ring:
 pc = Ring(2)
 mic = Ring(1)
 game = Ring(2, 1)               # só o som do jogo (captura por programa); cresce com "games 1"
-other = Ring(2, 1)              # tudo MENOS o jogo (Discord, música...) — enquanto houver jogo
 keep_secs = {"v": SECS}
+
+
+class MixRing:
+    """Anel indexado pelo HORÁRIO (não pela ordem de chegada): vários programas escrevem e o som é SOMADO no
+    instante certo de cada um. É o "Outros sons" quando o Discord está separado: cada programa que toca som
+    (música, navegador...) tem a sua captura, e todas caem aqui."""
+
+    def __init__(self, secs: float = 1) -> None:
+        self.n = max(SR, int(SR * secs))
+        self.buf = np.zeros((self.n, 2), np.float32)
+        self.head = 0                 # índice absoluto (amostras desde o início do relógio) já preparado
+        self.lock = threading.Lock()
+
+    def resize(self, secs: float) -> None:
+        with self.lock:
+            self.n = max(SR, int(SR * secs))
+            self.buf = np.zeros((self.n, 2), np.float32)
+            self.head = 0
+
+    def _prepare(self, end: int) -> None:
+        """Zera as posições entre o que já estava preparado e 'end' (o anel dá a volta por cima do antigo)."""
+        if end <= self.head:
+            return
+        start = max(self.head, end - self.n)
+        for a in range(start, end, self.n):
+            b = min(end, a + self.n)
+            i0, i1 = a % self.n, (b - 1) % self.n + 1
+            if i0 < i1:
+                self.buf[i0:i1] = 0
+            else:
+                self.buf[i0:] = 0
+                self.buf[:i1] = 0
+        self.head = end
+
+    def add(self, x: np.ndarray, t_end: float) -> None:
+        end = int(round(t_end * SR))          # horário "cru" da captura (a leitura desconta LAT)
+        start = end - len(x)
+        with self.lock:
+            self._prepare(end)
+            lo = max(start, self.head - self.n)
+            if lo >= end:
+                return
+            x = x[lo - start:]
+            idx = np.arange(lo, end) % self.n
+            self.buf[idx] += x
+
+    def span(self, t0: float, t1: float) -> np.ndarray:
+        a = int(round(t0 * SR))
+        n = max(0, int(round((t1 - t0) * SR)))
+        out = np.zeros((n, 2), np.float32)
+        with self.lock:
+            j = a + np.arange(n)
+            ok = (j < self.head) & (j >= self.head - self.n)
+            if ok.any():
+                out[ok] = self.buf[j[ok] % self.n]
+        return out
+
+
+discord = Ring(2, 1)            # só o Discord (call), quando ele estiver aberto
+others = MixRing(1)             # tudo menos jogo e Discord, somado programa por programa
+discord_spans: list[list] = []  # quando "discord" valia
+sep_spans: list[list] = []      # quando "others" (outros programas, um a um) valia
 
 
 def set_keep(secs: float) -> None:
     secs = max(5.0, min(MAX_SECS, secs))
     keep_secs["v"] = secs
-    for r in (pc, mic) + ((game, other) if games_on["v"] else ()):
+    for r in (pc, mic) + ((game, discord, others) if games_on["v"] else ()):
         r.resize(secs)
 games_on = {"v": False}
 game_state = {"name": "", "pid": 0}
-other_spans: list[list] = []    # [início, fim|None] em time.monotonic: quando o anel "other" valia
 game_spans: list[list] = []
 mic_name = {"v": None}          # None = sem mic; "" = padrão
 mic_gen = {"v": 0}              # muda quando o mic é trocado: a thread do mic reabre
@@ -191,6 +261,10 @@ def capture_pc() -> None:
             pc.put(np.column_stack([tone, tone]))
             t += CHUNK
             time.sleep(CHUNK / SR)
+    try:
+        _endpoint_loop(pc, loopback=True)          # o jeito certo: horário de cada pacote vem do Windows
+    except Exception as e:  # noqa: BLE001
+        print(f"log captura do PC com horário do Windows indisponível ({e}); usando a comum", flush=True)
     sc = _sc()
     while True:
         try:
@@ -214,6 +288,47 @@ def capture_pc() -> None:
         except Exception as e:  # noqa: BLE001
             print(f"log captura do PC: {e}", flush=True)
             time.sleep(2)
+
+
+def _endpoint_loop(ring: "Ring", loopback: bool) -> None:
+    """Lê um dispositivo inteiro (saída padrão em loopback, ou o microfone escolhido) com o horário do Windows.
+    Reabre se o dispositivo padrão mudar ou o mic for trocado. Só sai (com exceção) se nem abrir da 1ª vez."""
+    from ...core import procloop as pl
+    import comtypes
+    comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    first = True
+    while True:
+        gen, name = mic_gen["v"], mic_name["v"]
+        if not loopback and name is None:
+            time.sleep(0.3)
+            continue
+        try:
+            cap = pl.EndpointCapture(loopback, "" if loopback else name)
+        except Exception:
+            if first:
+                raise
+            time.sleep(2)
+            continue
+        first = False
+        try:
+            checked = time.monotonic()
+            while True:
+                x, t_end = cap.read(100)
+                if x is not None:
+                    ring.put(to_stereo(x) if loopback else x.mean(axis=1, keepdims=True), t_end)
+                elif loopback and time.monotonic() - ring.last > 0.3:
+                    ring.fill_gap()                        # nada tocando: o Windows não manda nada
+                if not loopback and mic_gen["v"] != gen:
+                    break
+                if time.monotonic() - checked > 3:
+                    checked = time.monotonic()
+                    if loopback and pl.EndpointCapture.default_id(True) != cap.dev_id:
+                        break                              # trocou o fone/caixa padrão
+        except Exception as e:  # noqa: BLE001
+            print(f"log captura {'do PC' if loopback else 'do mic'}: {e}", flush=True)
+            time.sleep(1)
+        finally:
+            cap.close()
 
 
 def _proc_reader(cap, ring: Ring, stop: threading.Event) -> None:
@@ -253,7 +368,7 @@ def _fake_game(stop: threading.Event) -> None:
 
 
 def watch_games() -> None:
-    """Acha o jogo (janela em tela cheia) e grava o som dele à parte, e o resto também à parte.
+    """Acha o jogo (janela em tela cheia) e grava o som dele à parte (o resto: watch_apps).
     Continua com o mesmo jogo mesmo se a pessoa der Alt+Tab; só troca se OUTRO jogo ficar em tela cheia."""
     try:
         from ...core import procloop as pl
@@ -283,34 +398,171 @@ def watch_games() -> None:
                 stop.set()
                 stop = None
                 now = time.monotonic()
-                for sp in (game_spans, other_spans):
-                    if sp and sp[-1][1] is None:
-                        sp[-1][1] = now
+                if game_spans and game_spans[-1][1] is None:
+                    game_spans[-1][1] = now
                 game_state.update(name="", pid=0)
                 print("game -", flush=True)
             if stop is None and fg is not None:
                 pid, name = fg
                 try:
                     g = pl.ProcessCapture(pid, pl.INCLUDE)
-                    o = pl.ProcessCapture(pid, pl.EXCLUDE)
                 except Exception as e:  # noqa: BLE001
                     print(f"log não deu para separar o som de {name}: {e}", flush=True)
                     continue
                 stop = threading.Event()
-                for r in (game, other):              # começa limpo: nada de som "velho" no horário errado
-                    with r.lock:
-                        r.filled, r.w = 0, 0
-                    r.last = time.monotonic()
-                now = time.monotonic()
-                game_spans.append([now, None])
-                other_spans.append([now, None])
-                del game_spans[:-20], other_spans[:-20]
+                with game.lock:                      # começa limpo: nada de som "velho" no horário errado
+                    game.filled, game.w = 0, 0
+                game.last = time.monotonic()
+                game_spans.append([time.monotonic(), None])
+                del game_spans[:-20]
                 threading.Thread(target=_proc_reader, args=(g, game, stop), daemon=True).start()
-                threading.Thread(target=_proc_reader, args=(o, other, stop), daemon=True).start()
                 game_state.update(name=name, pid=pid)
                 print(f"game {name}", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"log vigia de jogos: {e}", flush=True)
+
+
+def _fake_discord(stop: threading.Event) -> None:
+    """Teste: Discord = clique em cada segundo cheio + 0,75 s (2500 Hz); 'outros' = o mesmo som do PC de teste."""
+    discord_spans.append([time.monotonic(), None])
+    off = time.time() - time.monotonic()
+    t_mono = time.monotonic()
+    while not stop.is_set():
+        time.sleep(0.02)
+        now = time.monotonic()
+        n = int((now - t_mono) * SR)
+        if n <= 0:
+            continue
+        ts = off + t_mono + np.arange(1, n + 1) / SR
+        d = np.where((ts - 0.75) % 1.0 < 0.03, 0.3 * np.sin(2 * np.pi * 2500 * ts), 0.0).astype(np.float32)
+        o = np.where(ts % 1.0 < 0.03, 0.5 * np.sin(2 * np.pi * 1000 * ts), 0.0).astype(np.float32)
+        t_mono += n / SR
+        discord.put(np.repeat(d[:, None], 2, axis=1), t_mono)
+        others.add(np.repeat(o[:, None], 2, axis=1), t_mono)
+    discord_spans[-1][1] = time.monotonic()
+
+
+def _mix_reader(cap, stop: threading.Event) -> None:
+    import comtypes
+    comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    try:
+        while not stop.is_set():
+            x, t_end = cap.read(100)
+            if x is not None:
+                others.add(x, t_end)
+    except Exception:  # noqa: BLE001
+        pass                                  # o programa fechou: só para esta captura
+    finally:
+        cap.close()
+        stop.set()
+
+
+def watch_apps() -> None:
+    """Com os Clipes ligados: grava o Discord à parte (se aberto) e, à parte também, cada outro programa que
+    toca som numa saída de verdade (somados em "Outros sons"), sem o jogo, sem o Discord e sem quem manda
+    som para um cabo virtual (a sua voz indo para o Discord). Assim dá para tirar a call ou a música no
+    editor. Nada é injetado em programa nenhum: é a cópia do som que o Windows entrega a qualquer gravador."""
+    if FAKE_SYNC:
+        stop = None
+        while True:
+            time.sleep(0.5)
+            if games_on["v"] and stop is None:
+                stop = threading.Event()
+                sep_spans.append([time.monotonic(), None])
+                threading.Thread(target=_fake_discord, args=(stop,), daemon=True).start()
+                print("discord on", flush=True)
+            elif not games_on["v"] and stop is not None:
+                stop.set()
+                stop = None
+                sep_spans[-1][1] = time.monotonic()
+    if FAKE:
+        return
+    try:
+        from ...core import procloop as pl     # primeiro: ele deixa o COM no modo certo antes do comtypes
+        import comtypes
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    except Exception as e:  # noqa: BLE001
+        print(f"log captura do Discord indisponível: {e}", flush=True)
+        return
+    root = 0
+    dstop: threading.Event | None = None
+    caps: dict[int, threading.Event] = {}     # pid -> parar (um por programa em "outros")
+    me = {os.getpid(), os.getppid()}
+
+    def end_discord() -> None:
+        nonlocal dstop, root
+        if dstop is not None:
+            dstop.set()
+            dstop = None
+        if discord_spans and discord_spans[-1][1] is None:
+            discord_spans[-1][1] = time.monotonic()
+        if root:
+            print("discord off", flush=True)
+        root = 0
+
+    def end_others() -> None:
+        for ev in caps.values():
+            ev.set()
+        caps.clear()
+        if sep_spans and sep_spans[-1][1] is None:
+            sep_spans[-1][1] = time.monotonic()
+
+    while True:
+        time.sleep(1.0)
+        try:
+            if not games_on["v"]:
+                end_discord()
+                end_others()
+                continue
+            if not sep_spans or sep_spans[-1][1] is not None:
+                others.resize(keep_secs["v"])
+                sep_spans.append([time.monotonic(), None])
+                del sep_spans[:-20]
+            new_root = pl.discord_root()
+            if new_root != root or (dstop is not None and dstop.is_set()):
+                end_discord()
+                if new_root:
+                    try:
+                        cap = pl.ProcessCapture(new_root, pl.INCLUDE)
+                    except Exception as e:  # noqa: BLE001
+                        print(f"log não deu para separar o Discord: {e}", flush=True)
+                        continue
+                    with discord.lock:
+                        discord.filled, discord.w = 0, 0
+                    discord.last = time.monotonic()
+                    dstop = threading.Event()
+                    threading.Thread(target=_proc_reader, args=(cap, discord, dstop), daemon=True).start()
+                    discord_spans.append([time.monotonic(), None])
+                    del discord_spans[:-20]
+                    root = new_root
+                    print("discord on", flush=True)
+            # quem está tocando som agora (tirando jogo, Discord, o próprio Katana e quem toca em cabo virtual)
+            gpid = game_state["pid"] if game_state["pid"] > 0 else 0
+            real, virt = pl.audio_pids()
+            skip = {p for p in (root, gpid) if p} | me | virt
+            # nem os "pais" do jogo/Discord (gravar o pai levaria o filho junto)
+            blocked = skip | set(pl.ancestors(gpid) if gpid else []) | set(pl.ancestors(root) if root else [])
+            pids = real - blocked
+            want = set()
+            for pid in pids:
+                anc = set(pl.ancestors(pid))
+                if anc & skip or anc & pids:       # filho de quem já é gravado (ou do jogo/Discord): pula
+                    continue
+                want.add(pid)
+            for pid in list(caps):
+                if pid not in want or caps[pid].is_set():
+                    caps.pop(pid).set()
+            for pid in want - set(caps):
+                try:
+                    cap = pl.ProcessCapture(pid, pl.INCLUDE)
+                except Exception:  # noqa: BLE001
+                    continue
+                ev = threading.Event()
+                caps[pid] = ev
+                threading.Thread(target=_mix_reader, args=(cap, ev), daemon=True).start()
+        except Exception as e:  # noqa: BLE001
+            print(f"log vigia do Discord: {e}", flush=True)
+            time.sleep(2)
 
 
 def _mask(spans: list[list], t0: float, n: int) -> np.ndarray:
@@ -351,6 +603,10 @@ def capture_mic() -> None:
             mic.put((0.1 * np.sin(2 * np.pi * 220 * k / SR)).astype(np.float32)[:, None])
             t += CHUNK
             time.sleep(CHUNK / SR)
+    try:
+        _endpoint_loop(mic, loopback=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"log mic com horário do Windows indisponível ({e}); usando o comum", flush=True)
     sc = _sc()
     while True:
         gen, name = mic_gen["v"], mic_name["v"]
@@ -410,8 +666,8 @@ def auto_gain(x: np.ndarray) -> tuple[np.ndarray, float]:
 
 def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, auto: bool = True) -> str:
     """Para os Clipes: faixas SEPARADAS do instante t0 ao t1 (relógio time.time()), na pasta:
-    game.wav (só o jogo), other.wav (todo o resto do PC), mic.wav e mix.wav (tudo junto, a que os players tocam).
-    Sem jogo detectado no trecho, other.wav = som do PC inteiro e game.wav fica de fora."""
+    game.wav (só o jogo), discord.wav (só o Discord), other.wav (o resto do PC), mic.wav e mix.wav (tudo junto,
+    a que os players tocam). Sem jogo nem Discord no trecho, other.wav = som do PC inteiro e as outras ficam de fora."""
     import soundfile as sf
     pc.fill_gap()
     off = time.time() - time.monotonic()
@@ -423,16 +679,25 @@ def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, a
     g = game.span(m0, m1) if has_game else np.zeros((n, 2), np.float32)
     if has_game:
         g[~gmask] = 0
-        omask = _mask(other_spans, m0, n)
-        if omask.any():                           # onde o "resto" separado existe, usa ele; fora, o som do PC todo
-            a[omask] = other.span(m0, m1)[omask]
+    dmask = _mask(discord_spans, m0, n)
+    has_discord = bool(dmask.any())
+    d = np.zeros((n, 2), np.float32)
+    if has_discord:
+        d = discord.span(m0, m1)
+        d[~dmask] = 0
+    # "outros" = cada programa que toca som (sem jogo, Discord e cabo virtual), todos no relógio do Windows, o
+    # mesmo das faixas do jogo e do Discord. Só onde isso não estava rodando entra o som do PC inteiro
+    smask = _mask(sep_spans, m0, n)
+    if smask.any():
+        a[smask] = others.span(m0 + LAT, m1 + LAT)[smask]
     m = (mic.span(m0, m1) if (with_mic and mic_name["v"] is not None) else np.zeros((n, 1), np.float32)) * mic_gain
-    gg = ga = gm = 1.0
+    gg = ga = gm = gd = 1.0
     if auto:
         g, gg = auto_gain(g)
         a, ga = auto_gain(a)
         m, gm = auto_gain(m)
-    mix = a + g + m
+        d, gd = auto_gain(d)
+    mix = a + g + d + m
     peak = float(np.max(np.abs(mix))) if n else 0.0
     if peak > 0.98:
         mix *= 0.98 / peak
@@ -441,10 +706,13 @@ def tracks(t0: float, t1: float, mic_gain: float, folder: str, with_mic: bool, a
     w("other.wav", a)
     if has_game:
         w("game.wav", g)
+    if has_discord:
+        w("discord.wav", d)
     if with_mic:
         w("mic.wav", m)
     db = lambda v: 20 * np.log10(v)
-    return f"{n / SR:.3f} {db(gg):+.1f} {db(ga):+.1f} {db(gm):+.1f} {int(has_game)}"
+    return (f"{n / SR:.3f} {db(gg):+.1f} {db(ga):+.1f} {db(gm):+.1f} {int(has_game)} "
+            f"{db(gd):+.1f} {int(has_discord)}")
 
 
 def levels() -> None:
@@ -456,7 +724,7 @@ def levels() -> None:
 
 
 def main() -> None:
-    for fn in (capture_pc, capture_mic, levels, watch_games):
+    for fn in (capture_pc, capture_mic, levels, watch_games, watch_apps):
         threading.Thread(target=fn, daemon=True).start()
     for line in sys.stdin:
         parts = line.strip().split(" ", 4)
@@ -472,7 +740,7 @@ def main() -> None:
                 print(f"ok {got:.2f}", flush=True)
             elif parts[0] == "games":
                 games_on["v"] = parts[1] == "1"
-                for r in (game, other):            # só ocupa memória com o som do jogo quando os Clipes pedem
+                for r in (game, discord, others):   # só ocupa memória quando os Clipes pedem
                     r.resize(keep_secs["v"] if games_on["v"] else 1)
                 print("ok", flush=True)
             elif parts[0] == "keep":

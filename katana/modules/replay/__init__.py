@@ -104,8 +104,9 @@ class Replay(Module):
                     self._lv_at = time.monotonic()
                 except ValueError:
                     pass
-            elif line.startswith("log "):
-                log.warning("replay: %s", line[4:])
+            elif line.startswith(("log ", "discord ", "game ")):
+                if line.startswith("log "):
+                    log.warning("replay: %s", line[4:])
             else:
                 self._replies.put(line)
 

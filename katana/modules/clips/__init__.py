@@ -42,6 +42,7 @@ class AudioWorker:
         self.game = ""
         self.lv_at = 0.0
         self.game = ""
+        self.discord = False
 
     def spawn(self) -> None:
         cmd = [sys.executable, "--worker", "replay"] if paths.FROZEN else \
@@ -65,6 +66,9 @@ class AudioWorker:
                 g = line[5:].strip()
                 self.game = "" if g == "-" else g
                 log.info("som do jogo: %s", self.game or "nenhum jogo em tela cheia")
+            elif line.startswith("discord "):
+                self.discord = line.endswith("on")
+                log.info("Discord %s", "separado em faixa própria" if self.discord else "fechado")
             elif line.startswith("log "):
                 log.warning("áudio dos clipes: %s", line[4:])
             else:
@@ -98,14 +102,15 @@ class AudioWorker:
                 p.kill()
         self.lv = {"buf": 0.0, "pc": -120.0, "mic": -120.0}
         self.game = ""
+        self.discord = False
 
 
 class Clips(Module):
     id = "clips"
     name = "Clipes"
     desc = ("Grava a tela o tempo todo, guardando só os últimos minutos. Aconteceu algo bom no jogo? "
-            "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo, os outros sons e a sua voz "
-            "em faixas separadas.")
+            "Aperte o atalho e vira um vídeo MP4 no seu PC, com o som do jogo, o Discord, os outros sons e a "
+            "sua voz em faixas separadas.")
     icon = "clips"
     category = "video"
     hint = ("Usa o chip de vídeo da placa: quase não pesa no jogo. Os últimos minutos ficam numa pasta temporária "
@@ -278,13 +283,16 @@ class Clips(Module):
                 raise RuntimeError(r[4:] if r.startswith("err ") else r)
             parts = r.split()
             has_game = len(parts) >= 6 and parts[5] == "1"
-            log.info("volume automático: jogo %s dB, outros sons %s dB, microfone %s dB",
-                     parts[2] if has_game else "-", parts[3], parts[4] if with_mic else "-")
+            has_discord = len(parts) >= 8 and parts[7] == "1"
+            log.info("volume automático: jogo %s dB, Discord %s dB, outros sons %s dB, microfone %s dB",
+                     parts[2] if has_game else "-", parts[6] if has_discord else "-", parts[3],
+                     parts[4] if with_mic else "-")
             audio = [(str(tmp / "mix.wav"), "Tudo junto")]
             if has_game:
-                audio += [(str(tmp / "game.wav"), "Jogo"), (str(tmp / "other.wav"), "Outros sons")]
-            else:
-                audio += [(str(tmp / "other.wav"), "Som do PC")]
+                audio += [(str(tmp / "game.wav"), "Jogo")]
+            if has_discord:
+                audio += [(str(tmp / "discord.wav"), "Discord")]
+            audio += [(str(tmp / "other.wav"), "Outros sons" if has_game or has_discord else "Som do PC")]
             if with_mic:
                 audio += [(str(tmp / "mic.wav"), "Microfone")]
             paths.CLIPS.mkdir(parents=True, exist_ok=True)
@@ -306,7 +314,7 @@ class Clips(Module):
             winsound.MessageBeep(winsound.MB_ICONHAND)
             notify.show(self.save_error)
         finally:
-            for f in ("mix.wav", "game.wav", "other.wav", "mic.wav"):
+            for f in ("mix.wav", "game.wav", "discord.wav", "other.wav", "mic.wav"):
                 try:
                     (tmp / f).unlink(missing_ok=True)
                 except OSError:
@@ -330,7 +338,7 @@ class Clips(Module):
         if self.last_file and time.time() - self.last_at < 120:
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
         game = self.audio.game.rsplit(".", 1)[0] if self.audio.game else ""
-        extra = f" · som do jogo: {game}" if game else ""
+        extra = (f" · som do jogo: {game}" if game else "") + (" · Discord separado" if self.audio.discord else "")
         return f"Gravando · {hk} salva os últimos {fmt_secs(self.secs)}{extra}", "ok"
 
     def live(self) -> dict | None:
@@ -348,7 +356,7 @@ class Clips(Module):
         mbps = {"alta": 20, "media": 12, "leve": 6}.get(self._get("quality", "alta"), 20)   # medido em clipes de jogo reais
         s = self.secs + 2
         disk = s * mbps / 8
-        ram = s * 0.67
+        ram = s * 1.05                         # som do PC, mic, jogo, Discord e outros, na memória
         f = lambda mb: f"{mb / 1000:.1f} GB".replace(".", ",") if mb >= 1000 else f"{mb:.0f} MB"
         return f"Enquanto grava: ~{f(disk)} no disco (temporário) e ~{f(ram)} de memória."
 

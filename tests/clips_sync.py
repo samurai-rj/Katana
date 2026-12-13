@@ -2,9 +2,11 @@
 
 Imagem de teste pisca branca no começo de cada segundo cheio do relógio; o som de teste dá um clique no
 mesmo instante (som do PC), meio segundo depois (microfone) e, com o "jogo de teste" ligado, 0,25 s depois
-num volume bem baixo (faixa "Jogo", que o volume automático tem que levantar). O teste monta clipes de
-verdade pelo mesmo caminho do módulo e mede no MP4 final a distância entre flash e clique.
-Clipe 1: sem jogo (faixas Tudo junto, Som do PC, Microfone). Clipe 2: com jogo (Tudo junto, Jogo, Outros sons, Microfone).
+num volume bem baixo (faixa "Jogo", que o volume automático tem que levantar) e, com o "Discord de teste",
+0,75 s depois em 2500 Hz (faixa "Discord"). O teste monta clipes de verdade pelo mesmo caminho do módulo e
+mede no MP4 final a distância entre flash e clique, e se um som vaza na faixa do outro.
+Clipe 1: sem jogo (Tudo junto, Som do PC, Microfone). Clipe 2: com jogo e Discord (Tudo junto, Jogo, Discord,
+Outros sons, Microfone).
 Rode com:  .venv\\Scripts\\python.exe tests\\clips_sync.py
 """
 from __future__ import annotations
@@ -45,9 +47,22 @@ def worker():
         p.stdin.flush()
         while True:
             line = p.stdout.readline().strip()
-            if not line.startswith(("lv", "game ", "log ")):
+            if not line.startswith(("lv", "game ", "log ", "discord ")):
                 return line
     return p, cmd
+
+
+def audio_list(parts: list[str]) -> list[tuple[str, str]]:
+    """As faixas na mesma ordem e com os mesmos nomes que o módulo Clipes usa."""
+    has_game, has_discord = parts[5] == "1", len(parts) >= 8 and parts[7] == "1"
+    a = [(str(TMP / "mix.wav"), "Tudo junto")]
+    if has_game:
+        a.append((str(TMP / "game.wav"), "Jogo"))
+    if has_discord:
+        a.append((str(TMP / "discord.wav"), "Discord"))
+    a.append((str(TMP / "other.wav"), "Outros sons" if has_game or has_discord else "Som do PC"))
+    a.append((str(TMP / "mic.wav"), "Microfone"))
+    return a
 
 
 def video_flashes(mp4: Path) -> list[float]:
@@ -106,10 +121,7 @@ for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
     r = cmd(f"tracks {v0:.6f} {v0 + dur_v:.6f} 1.0 {TMP} 1")
     parts = r.split()
     has_game = parts[5] == "1"
-    audio = [(str(TMP / "mix.wav"), "Tudo junto")]
-    audio += [(str(TMP / "game.wav"), "Jogo"), (str(TMP / "other.wav"), "Outros sons")] if has_game else \
-        [(str(TMP / "other.wav"), "Som do PC")]
-    audio += [(str(TMP / "mic.wav"), "Microfone")]
+    audio = audio_list(parts)
     out = TMP / f"clip{n}.mp4"
     dur = build_clip(segs, t_end, audio, out)
     took = time.perf_counter() - t0
@@ -121,26 +133,31 @@ for n, (wait, secs) in enumerate([(3, 5), (14, 12)], start=1):
     vf = video_flashes(out)
     pcc, mcc = audio_clicks(out, names.index("Outros sons" if has_game else "Som do PC")), audio_clicks(out, names.index("Microfone"))
     gcc = audio_clicks(out, names.index("Jogo")) if has_game else []
+    dcc = audio_clicks(out, names.index("Discord")) if "Discord" in names else []
     mixc = audio_clicks(out, 0)
-    d_pc, d_mic, d_g = pair(vf, pcc), pair(vf, mcc, 0.5), pair(vf, gcc, 0.25)
+    d_pc, d_mic, d_g, d_d = pair(vf, pcc), pair(vf, mcc, 0.5), pair(vf, gcc, 0.25), pair(vf, dcc, 0.75)
     print(f"  info  clipe {n}: pediu {secs} s, saiu {dur:.2f} s em {took:.2f} s · flashes {len(vf)} · "
           f"cliques PC {len(pcc)} · mic {len(mcc)} · jogo {len(gcc)} · tudo junto {len(mixc)} · "
           f"{out.stat().st_size / 1e6:.1f} MB · volume auto {parts[2:5]}")
     print(f"  info  atraso som-imagem (ms): PC {[round(x * 1000) for x in d_pc]}  mic {[round(x * 1000) for x in d_mic]}"
-          f"  jogo {[round(x * 1000) for x in d_g]}")
-    want = ["Tudo junto", "Jogo", "Outros sons", "Microfone"] if n == 2 else ["Tudo junto", "Som do PC", "Microfone"]
+          f"  jogo {[round(x * 1000) for x in d_g]}  discord {[round(x * 1000) for x in d_d]}")
+    want = ["Tudo junto", "Jogo", "Discord", "Outros sons", "Microfone"] if n == 2 else \
+        ["Tudo junto", "Som do PC", "Microfone"]
     check(f"clipe {n}: 1 vídeo + faixas {want}", kinds == [("video", "")] + [("audio", w) for w in want], kinds)
     check(f"clipe {n}: duração ≈ pedida (até +1 s)", secs - 0.1 <= dur <= secs + 1.1, f"{dur:.2f}")
     check(f"clipe {n}: salvou rápido", took < 3, f"{took:.2f} s")
     check(f"clipe {n}: todo flash tem seu clique", len(d_pc) == len(vf) >= secs - 1 and len(d_mic) >= len(vf) - 1,
           f"{len(vf)} flashes")
-    check(f"clipe {n}: 'Tudo junto' tem todos os sons", len(mixc) >= (3 if n == 2 else 2) * (len(vf) - 1), f"{len(mixc)} cliques")
+    check(f"clipe {n}: 'Tudo junto' tem todos os sons", len(mixc) >= (4 if n == 2 else 2) * (len(vf) - 1), f"{len(mixc)} cliques")
     if n == 2:
         check("clipe 2: jogo baixinho foi levantado e está em todo segundo", len(d_g) >= len(vf) - 1, f"{len(d_g)} cliques")
-        check("clipe 2: o jogo NÃO vaza na faixa 'Outros sons'", len(pcc) <= len(vf) + 1, f"{len(pcc)} cliques")
-    worst = max([abs(x) for x in d_pc + d_mic + d_g] or [9])
+        check("clipe 2: Discord na faixa própria, em todo segundo", len(d_d) >= len(vf) - 1, f"{len(d_d)} cliques")
+        check("clipe 2: jogo e Discord NÃO vazam em 'Outros sons'", len(pcc) <= len(vf) + 1, f"{len(pcc)} cliques")
+        check("clipe 2: nada vaza na faixa 'Discord' nem na 'Jogo'", len(dcc) <= len(vf) + 1 and len(gcc) <= len(vf) + 1,
+              f"Discord {len(dcc)}, Jogo {len(gcc)} cliques")
+    worst = max([abs(x) for x in d_pc + d_mic + d_g + d_d] or [9])
     check(f"clipe {n}: som e imagem juntos (até 20 ms)", worst <= 0.020, f"pior {worst * 1000:.0f} ms")
-    allv = d_pc + d_mic + d_g
+    allv = d_pc + d_mic + d_g + d_d
     spread = max(allv) - min(allv) if d_pc else 9
     check(f"clipe {n}: atraso constante (não escorrega)", spread <= 0.005, f"variação {spread * 1000:.1f} ms")
     results.append(worst)
@@ -159,14 +176,11 @@ v0 = segs[0].t0
 dur_v = min(t_end, segs[-1].t1) - v0
 r = cmd(f"tracks {v0:.6f} {v0 + dur_v:.6f} 1.0 {TMP} 1")
 parts = r.split()
-audio = [(str(TMP / "mix.wav"), "Tudo junto")]
-audio += [(str(TMP / "game.wav"), "Jogo"), (str(TMP / "other.wav"), "Outros sons")] if parts[5] == "1" else \
-    [(str(TMP / "other.wav"), "Som do PC")]
-audio += [(str(TMP / "mic.wav"), "Microfone")]
+audio = audio_list(parts)
 out = TMP / "clip-queda.mp4"
 dur = build_clip(segs, t_end, audio, out)
 vf = video_flashes(out)
-pcc = audio_clicks(out, 2 if parts[5] == "1" else 1)
+pcc = audio_clicks(out, [t for _, t in audio].index("Outros sons" if parts[5] == "1" else "Som do PC"))
 d_pc = pair(vf, pcc)
 dec = subprocess.run([str(paths.FFMPEG), "-v", "error", "-i", str(out), "-f", "null", "NUL"], capture_output=True, text=True)
 # o "null" do FFmpeg reclama de horários repetidos ao arredondar vídeo de quadros com horário real (aparece em
