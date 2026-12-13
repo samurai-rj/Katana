@@ -786,6 +786,7 @@ function clipCard(c) {
     <div class="body"><div class="name"></div><div class="meta"></div><div class="tracks"></div></div>
     <div class="acts">
       <button class="btn small" data-act="edit" title="Cortar e escolher as faixas">✂ Editar</button>
+      <button class="btn small discord" data-act="discord" title="Faz uma cópia de até 20 MB e copia o arquivo: no Discord ou no WhatsApp, é só Ctrl+V">Discord</button>
       <span class="ed-sp"></span>
       <button class="btn icon" data-act="rename" title="Renomear">✎</button>
       <button class="btn icon" data-act="reveal" title="Mostrar na pasta">📁</button>
@@ -832,6 +833,7 @@ $("#lib-grid").addEventListener("click", async (e) => {
   const c = LIB.list.find((x) => x.name === name);
   const act = b.dataset.act;
   if (act === "edit") return openEditor(c);
+  if (act === "discord") return copyForDiscord(c, b);
   let arg = null;
   if (act === "delete" && !confirm(`Apagar "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).`)) return;
   if (act === "rename") {
@@ -872,6 +874,34 @@ function closePlayer() {
 $("#player-close").addEventListener("click", closePlayer);
 $("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
 $("#player-edit").addEventListener("click", () => { const c = playing; if (c) openEditor(c); });
+$("#player-discord").addEventListener("click", (e) => { if (playing) copyForDiscord(playing, e.currentTarget); });
+
+// Cópia leve (até 20 MB) que vai para a área de transferência como arquivo. Nada sai do PC aqui.
+let discordBusy = false;
+async function copyForDiscord(c, btn) {
+  if (discordBusy) return toast("Já tem uma cópia sendo preparada; espere terminar");
+  discordBusy = true;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Preparando…";
+  const timer = setInterval(async () => {
+    try {
+      const p = await api().share_progress();
+      if (p.busy) btn.textContent = `Preparando ${Math.round(p.pct)}%`;
+    } catch (e) { /* ignora */ }
+  }, 400);
+  try {
+    const r = await api().clip_discord(c.name);
+    toast(`Copiado! No Discord ou no WhatsApp, é só Ctrl+V · ${fmtSize(r.size)} · ${r.h}p${r.fps}`);
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    clearInterval(timer);
+    btn.textContent = label;
+    btn.disabled = false;
+    discordBusy = false;
+  }
+}
 $("#player-ext").addEventListener("click", () => {
   const c = playing;
   closePlayer();

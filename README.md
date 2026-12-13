@@ -80,6 +80,8 @@ Aconteceu algo bom no jogo? Aperte o atalho (de fábrica **Ctrl + Alt + F9**, tr
 
 O Katana usa o [FFmpeg](https://ffmpeg.org) (licença LGPL, build de [BtbN](https://github.com/BtbN/FFmpeg-Builds)) para gravar e montar os vídeos. A licença vai junto, na pasta `ffmpeg`.
 
+- **Copiar para o Discord** (no player ou no cartão do clipe): faz uma cópia de até 20 MB (o limite do Discord grátis) em H.264, 720p ou 480p conforme a duração, com o som "Tudo junto", e copia o arquivo. No Discord ou no WhatsApp é só **Ctrl+V**. O original não muda e nada é enviado pelo Katana: quem envia é você, ao colar.
+
 ## 🎚️ Perfis de Áudio
 
 Chega de abrir as configurações de som do Windows toda vez que troca o fone pela caixa.
@@ -220,6 +222,7 @@ tools/make_icon.py  gera o ícone
   - `tests\game_mode_test.py`: Modo Jogo com um jogo de mentira e dispositivos de som de mentira.
   - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
   - `tests\installer_test.py`: o instalador de verdade numa pasta de teste.
+  - `tests\share_test.py`: cópia leve para o Discord com clipes de teste (imagem e bipes gerados).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
 - `set KATANA_CLIPS_FAKE=1`: os Clipes gravam uma imagem de teste em vez da tela.

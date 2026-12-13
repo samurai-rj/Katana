@@ -115,6 +115,15 @@ class Api:
         from .modules.clips import editor
         return dict(editor.progress)
 
+    # ---- cópia leve para o Discord (fica no PC; vai para a área de transferência)
+    def clip_discord(self, name: str) -> dict:
+        from .modules.clips import share
+        return share.for_discord(name)
+
+    def share_progress(self) -> dict:
+        from .modules.clips import share
+        return dict(share.progress)
+
     def hide(self) -> None:
         self._app.hide()
 

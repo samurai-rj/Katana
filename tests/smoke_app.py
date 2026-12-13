@@ -26,6 +26,7 @@ os.environ["KATANA_REPLAYS"] = str(TMP / "replays")
 os.environ["KATANA_AUDIODEV_FAKE"] = "1"   # Perfis de Áudio com dispositivos de mentira (não mexe no seu som)
 os.environ["KATANA_CLIPS_FAKE"] = "1"      # Clipes gravam uma imagem de teste, nunca a sua tela
 os.environ["KATANA_CLIPS"] = str(TMP / "clips")
+os.environ["KATANA_SHARE"] = str(TMP / "share")
 os.environ["KATANA_CLIPBUF"] = str(TMP / "clipbuf")
 os.environ["KATANA_CLEAN_ROOT"] = str(TMP / "win")  # Faxina olha uma pasta falsa, nunca as do Windows
 os.environ["KATANA_CLEAN_FAKE"] = "1"              # e nunca mexe na Lixeira de verdade
@@ -227,6 +228,15 @@ def driver(app: kapp.App) -> None:
             dur = float(pr.get("format", {}).get("duration", 0))
             check("clipe tem a duração pedida (até 1 s a mais)", 4 <= dur <= 16.2, f"{dur:.2f} s (gravado há ~6 s)")
         check("status mostra 'Salvo às'", wait(lambda: "Salvo às" in (js(app, f"{ccard}.querySelector('.st').textContent") or ""), 4))
+        if mp4s:                               # "Copiar para o Discord" (sem mexer na sua área de transferência)
+            from katana.modules.clips import share as kshare
+            copied = []
+            kshare.copy_file = copied.append
+            r = js_call(app, f"window.pywebview.api.clip_discord({json.dumps(mp4s[0].name)})", timeout=120)
+            check("Copiar para o Discord: cópia leve até 19,5 MB e vai para a área de transferência",
+                  isinstance(r, dict) and r.get("size", 1e9) <= kshare.LIMIT and copied == [r.get("path")]
+                  and Path(r["path"]).exists() and mp4s[0].exists(), r)
+            check("botão 'Copiar para o Discord' no player", js(app, "!!document.querySelector('#player-discord')"))
         js_call(app, "window.pywebview.api.set_module_setting('clips', 'fps', '30')")
         check("trocar para 30 fps recomeça a gravação", wait(lambda: cl.video.alive and cl.video.buffered > 1, 8))
         wait(lambda: len(cl.video.segs) >= 3, 6)
