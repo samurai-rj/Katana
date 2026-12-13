@@ -27,6 +27,8 @@ os.environ["KATANA_AUDIODEV_FAKE"] = "1"   # Perfis de Áudio com dispositivos d
 os.environ["KATANA_CLIPS_FAKE"] = "1"      # Clipes gravam uma imagem de teste, nunca a sua tela
 os.environ["KATANA_CLIPS"] = str(TMP / "clips")
 os.environ["KATANA_CLIPBUF"] = str(TMP / "clipbuf")
+os.environ["KATANA_CLEAN_ROOT"] = str(TMP / "win")  # Faxina olha uma pasta falsa, nunca as do Windows
+os.environ["KATANA_CLEAN_FAKE"] = "1"              # e nunca mexe na Lixeira de verdade
 sys.path.insert(0, str(ROOT))
 
 import win32con  # noqa: E402
@@ -78,8 +80,8 @@ def hwnd_katana():
 def driver(app: kapp.App) -> None:
     try:
         check("janela carregou", wait(lambda: app.loaded, 15))
-        check("interface renderizou 6 módulos (5 + teste)",
-              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 6))
+        check("interface renderizou 7 módulos (6 + teste)",
+              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 7))
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v" + __import__("katana").__version__), ver)
         cats = js(app, "[...document.querySelectorAll('#mods .cat')].map(c => c.querySelector('h2').textContent + ':' + "
@@ -279,6 +281,39 @@ def driver(app: kapp.App) -> None:
         check("excluir perfil", [p["name"] for p in ap.profiles] == ["Fone"])
         js_call(app, "window.pywebview.api.set_module('audio_profiles', false)")
         check("Perfis desliga e solta atalhos e o processo auxiliar", not ap.running and not ap._hids and ap.dev.proc is None)
+
+        # ---------------- Faxina honesta (pasta falsa)
+        old = TMP / "win" / "temp" / "velho.tmp"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_bytes(b"x" * 3000)
+        os.utime(old, (time.time() - 3 * 86400,) * 2)
+        fx = app.registry.modules["cleanup"]
+        fcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Faxina honesta')"
+        check("Faxina no quadro Outros com ícone próprio",
+              js(app, f"{fcard}?.closest('.cat').querySelector('h2').textContent === 'Outros' && "
+                      f"{fcard}.querySelector('.mod-ico svg') !== null"))
+        js_call(app, "window.pywebview.api.set_module('cleanup', true)")
+        check("Faxina liga sem fazer nada sozinha", fx.running and not fx.items and not fx.scanning)
+        check("botão Analisar aparece", wait(lambda: js(app, f"!!{fcard}.querySelector('.cl-scan')"), 3))
+        js(app, f"{fcard}.querySelector('.cl-scan').click()")
+        check("Analisar lista os itens com tamanho",
+              wait(lambda: not fx.scanning and js(app, f"{fcard}.querySelectorAll('.cl-row').length") >= 8
+                   and js(app, f"!{fcard}.querySelector('.cl-scan').disabled"), 8),
+              js(app, f"{fcard}.querySelectorAll('.cl-row').length"))
+        sz = js(app, f"[...{fcard}.querySelectorAll('.cl-row')].find(r => r.querySelector('.cl-name').textContent === "
+                     f"'Arquivos temporários').querySelector('.cl-size').textContent")
+        check("tamanho dos temporários na tela", sz == "3 KB", sz)
+        check("botão Limpar mostra o total marcado",
+              "(3 KB)" in (js(app, f"{fcard}.querySelector('.cl-go').textContent") or ""))
+        js(app, f"[...{fcard}.querySelectorAll('.cl-row input')].find(i => i.dataset.id === 'temp').click()")
+        check("desmarcar pela tela salva", wait(lambda: fx.cfg.get("checked", {}).get("temp") is False, 3))
+        js(app, f"[...{fcard}.querySelectorAll('.cl-row input')].find(i => i.dataset.id === 'temp').click()")
+        wait(lambda: fx.cfg.get("checked", {}).get("temp") is True, 3)
+        js_call(app, "window.pywebview.api.set_module_setting('cleanup', 'clean', true)")   # o confirm() fica na tela
+        check("Limpar apaga e mostra o relatório",
+              wait(lambda: not old.exists() and js(app, f"{fcard}.querySelector('.cl-report').textContent")
+                   .startswith("Liberou 3 KB"), 8), js(app, f"{fcard}.querySelector('.cl-report').textContent"))
+        js_call(app, "window.pywebview.api.set_module('cleanup', false)")
 
         # liga o módulo de teste pela interface
         js_call(app, "window.pywebview.api.set_module('demo', true)")

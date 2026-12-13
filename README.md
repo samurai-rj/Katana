@@ -19,7 +19,8 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | 🎬 **Clipes**: grava a tela o tempo todo (só os últimos minutos) e um atalho salva um MP4 com o som do jogo, a call do Discord e a sua voz em faixas separadas | ✅ pronto |
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
-| 🎮 Modo Jogo, Faxina honesta | planejado |
+| 🧹 **Faxina honesta**: mostra o que ocupa espaço (temporários, caches de jogo, Discord, FiveM, clipes antigos), explica cada item e limpa só o que você marcar | ✅ pronto |
+| 🎮 Modo Jogo | planejado |
 
 ## 🎙️ Microfone Limpo
 
@@ -101,6 +102,17 @@ Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos
 - Jogos DirectX 9 a 12 aparecem; alguns jogos OpenGL/Vulkan podem ficar sem FPS (CPU e GPU continuam).
 - Precisa que a sua conta esteja no grupo **Usuários de log de desempenho** do Windows. Se não estiver, o Katana avisa e mostra só CPU e GPU.
 
+## 🧹 Faxina honesta
+
+Mostra **quanto** cada coisa ocupa, **o que é** e **o que acontece se limpar**. Você marca, confere a lista e confirma.
+
+- **Marcados de fábrica** (não atrapalham nada): temporários parados há mais de 1 dia, relatórios de erro do Windows e sobras do Katana.
+- **Desmarcados de fábrica** (você decide): caches de shaders do DirectX, NVIDIA e AMD (os jogos refazem, mas podem engasgar na primeira vez), miniaturas do Explorer, cache do Discord, cache do FiveM, clipes e replays com mais de 30 dias (vão para a **Lixeira**) e a própria Lixeira (essa apaga de vez).
+- Discord e FiveM só limpam **com eles fechados**. Arquivo em uso fica onde está e aparece no relatório.
+- Nunca sai das pastas da lista (não segue atalhos nem junções) e não precisa de administrador.
+- Não roda sozinha: só trabalha quando você clica em **Analisar** e **Limpar**.
+- **O que ela não faz, de propósito:** apagar o Prefetch (deixa o PC mais lento), "limpar o registro" (não acelera nada e pode quebrar programas), "liberar RAM" (RAM livre é RAM parada) e os arquivos do Windows Update (use a Limpeza de Disco do Windows).
+
 ## Regras da casa
 
 - **Não desliga sua proteção.** Defender, Firewall, Windows Update e UAC ficam como estão.
@@ -143,7 +155,9 @@ katana/
     clips/          Clipes: recorder.py (FFmpeg gravando a tela em pedaços de 1 s + montagem do MP4)
     audio_profiles/ Perfis de Áudio: devworker.py (processo separado que fala com o Windows via pycaw)
     fps_overlay/    Overlay de FPS: overlay.py (janela transparente por cima do jogo)
+    cleanup/        Faxina honesta: scan.py (o que medir, onde e como apagar com segurança)
   core/fps.py       FPS pelos eventos do Windows (ETW: Present do DXGI/D3D9) + CPU/GPU
+  core/audiohub.py  um processo de captura de som dividido entre Replay e Clipes
   core/hotkeys.py   atalhos globais via RegisterHotKey
   core/webmem.py    janela escondida na bandeja devolve memória (~150 → ~80 MB)
 ui/                 interface (HTML/CSS/JS puro)
@@ -163,9 +177,12 @@ tools/make_icon.py  gera o ícone
   - `tests\memory_idle.py`: mede a memória da janela aberta e escondida.
   - `tests\clips_sync.py`: monta clipes com imagem e som de teste e mede a sincronia (sem gravar a sua tela).
   - `tests\fps_overlay_test.py`: contas de FPS com horários sintéticos e a janela do overlay conferida pelo Windows (sem print da tela).
+  - `tests\cleanup_test.py`: Faxina numa pasta falsa cheia de armadilhas (junção para fora, arquivo aberto, arquivo novo).
+  - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).
 - `set KATANA_CLIPS_FAKE=1`: os Clipes gravam uma imagem de teste em vez da tela.
+- `set KATANA_CLEAN_ROOT=pasta`: a Faxina olha essa pasta no lugar das do Windows (para testes).
 - Para rodar do código, os Clipes precisam do FFmpeg em `vendor\ffmpeg` (BtbN, `ffmpeg-n8.1-latest-win64-lgpl-8.1.zip`; a versão *master* exige driver NVIDIA 610+).
 
 ## Licença

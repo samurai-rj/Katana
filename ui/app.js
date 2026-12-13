@@ -14,6 +14,7 @@ const ICONS = {
   clips: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/><circle cx="7.5" cy="10" r="1.3" fill="currentColor" stroke="none"/></svg>',
   profiles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
   fps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 16.5a8.5 8.5 0 1 1 17 0"/><path d="M12 16.5l4-5"/><circle cx="12" cy="16.5" r="1.3" fill="currentColor" stroke="none"/><path d="M6.5 16.5h1M16.5 16.5h1M12 9v1"/></svg>',
+  broom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 3.5l-4 8"/><path d="M6.5 11.5h8l2 9h-12z"/><path d="M8.5 15.5v5M12.5 15.5v5"/></svg>',
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.5h10.4a1.8 1.8 0 0 0 1.6-2.5l-5.3-9.3V3.5"/><path d="M7.5 14.5h9"/></svg>',
 };
 
@@ -151,7 +152,7 @@ const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""
 
 function makeField(mid, f) {
   // <label> repassa cliques para o 1º botão dentro dele: listas e botões usam <div>
-  const el = document.createElement(["profiles", "button", "hotkey", "duration"].includes(f.type) ? "div" : "label");
+  const el = document.createElement(["profiles", "button", "hotkey", "duration", "cleanup"].includes(f.type) ? "div" : "label");
   el.className = "field " + f.type;
   el.dataset.key = f.key;
   const send = async (v) => {
@@ -213,6 +214,8 @@ function makeField(mid, f) {
       }
     });
     return el;
+  } else if (f.type === "cleanup") {
+    return makeCleanup(mid, el);
   } else if (f.type === "hotkey") {
     el.innerHTML = `<span class="lab"></span><button class="hk" type="button"></button>
       <small class="hk-tip">Clique para trocar</small><small class="hk-warn" hidden></small>`;
@@ -288,8 +291,92 @@ function updateProfiles(el, f) {
   $(".pnew", el).hidden = f.value.length >= f.max;
 }
 
+// ------------------------------------------------------------ Faxina honesta
+function makeCleanup(mid, el) {
+  el.innerHTML = `<div class="cl-top"><button class="btn small cl-scan" type="button">Analisar</button>
+      <span class="cl-sum"></span><button class="btn small cl-go" type="button">Limpar selecionados</button></div>
+    <div class="cl-report" hidden></div>
+    <div class="cl-list"></div>
+    <details class="cl-nots"><summary>O que a Faxina não faz (e por quê)</summary><div class="cl-nlist"></div></details>`;
+  const act = async (key, v) => {
+    try {
+      render(await api().set_module_setting(mid, key, v));
+    } catch (e) {
+      toast(errText(e));
+    }
+  };
+  $(".cl-scan", el).addEventListener("click", (e) => { e.preventDefault(); act("scan", true); });
+  $(".cl-list", el).addEventListener("change", (e) => {
+    const i = e.target.closest("input[data-id]");
+    if (i) act("toggle", { id: i.dataset.id, on: i.checked });
+  });
+  $(".cl-go", el).addEventListener("click", (e) => {
+    e.preventDefault();
+    const v = el._val;
+    if (!v) return;
+    const sel = v.rows.filter((r) => r.checked && !r.busy && r.count);
+    if (!sel.length) return toast("Marque o que quer limpar");
+    const lines = sel.map((r) => `• ${r.name}: ${r.size_text}${r.permanent ? " (apaga de vez)" : r.recycle ? " (vai para a Lixeira)" : ""}`);
+    const msg = `Limpar agora?\n\n${lines.join("\n")}\n\nTotal: ${v.selected_text}. Arquivos em uso ficam onde estão.`;
+    if (confirm(msg)) act("clean", true);
+  });
+  return el;
+}
+
+function updateCleanup(el, f) {
+  const v = f.value;
+  el._val = v;
+  const busy = v.scanning || v.cleaning;
+  const scan = $(".cl-scan", el);
+  scan.disabled = busy;
+  scan.textContent = v.scanning ? "Analisando…" : v.scanned ? "Analisar de novo" : "Analisar";
+  const go = $(".cl-go", el);
+  go.disabled = busy || !v.selected;
+  go.textContent = v.cleaning ? "Limpando…" : `Limpar selecionados${v.selected ? " (" + v.selected_text + ")" : ""}`;
+  go.hidden = !v.scanned && !v.rows.length;
+  $(".cl-sum", el).textContent = v.rows.length ? "" : "Mede primeiro, não apaga nada.";
+  const rep = $(".cl-report", el);
+  rep.textContent = v.report || "";
+  rep.hidden = !v.report;
+  const nl = $(".cl-nlist", el);
+  if (!nl.childElementCount) {
+    for (const n of v.nots) {
+      const d = document.createElement("div");
+      d.className = "cl-not";
+      d.innerHTML = "<b></b><span></span>";
+      $("b", d).textContent = n.name;
+      $("span", d).textContent = n.why;
+      nl.appendChild(d);
+    }
+  }
+  const list = $(".cl-list", el);
+  const sig = JSON.stringify(v.rows) + busy;
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.innerHTML = "";
+  for (const r of v.rows) {
+    const row = document.createElement("label");
+    const off = !!r.busy || !r.count || busy;
+    row.className = "cl-row" + (off ? " off" : "") + (r.permanent ? " perm" : "");
+    row.innerHTML = `<span class="switch small"><input type="checkbox"><i></i></span>
+      <div class="cl-info"><div class="cl-head"><b class="cl-name"></b><span class="cl-size"></span></div>
+      <div class="cl-what"></div><div class="cl-after"></div><div class="cl-busy"></div></div>`;
+    const cb = $("input", row);
+    cb.dataset.id = r.id;
+    cb.checked = r.checked;
+    cb.disabled = off;
+    $(".cl-name", row).textContent = r.name;
+    $(".cl-size", row).textContent = r.count ? r.size_text : "vazio";
+    $(".cl-what", row).textContent = r.what;
+    $(".cl-after", row).textContent = r.after;
+    $(".cl-busy", row).textContent = r.busy || "";
+    list.appendChild(row);
+  }
+}
+
 function updateField(el, f) {
   if (f.type === "profiles") return updateProfiles(el, f);
+  if (f.type === "cleanup") return updateCleanup(el, f);
   const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
   if (f.type === "bool") $("input", el).checked = !!f.value;
   else if (f.type === "hotkey") {

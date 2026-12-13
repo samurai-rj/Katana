@@ -339,3 +339,30 @@ input[type=range]::-webkit-slider-thumb {
 .dur-custom span { font-size: 12.5px; color: var(--dim); margin-right: 4px; }
 .dur-custom .btn { margin-left: 4px; }
 .dur-note { grid-column: 1 / -1; }
+
+/* ------------------------------------------------------------ Faxina honesta */
+.field.cleanup { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.cl-top { display: flex; align-items: center; gap: 10px; }
+.cl-sum { font-size: 12.5px; color: var(--dim); }
+.cl-go { margin-left: auto; }
+.cl-go:not(:disabled) { border-color: #5a2a28; color: #fff; background: var(--red-dk); }
+.cl-report { font-size: 12.5px; color: var(--green); padding: 9px 12px; border: 1px solid #2d4a39; border-radius: 10px;
+  background: #111a15; }
+.cl-list { display: flex; flex-direction: column; gap: 6px; }
+.cl-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel2); cursor: pointer; }
+.cl-row .switch { margin-top: 2px; }
+.cl-row.off { cursor: default; opacity: .6; }
+.cl-info { flex: 1; min-width: 0; }
+.cl-head { display: flex; align-items: baseline; gap: 10px; }
+.cl-name { font-size: 13.5px; font-weight: 600; }
+.cl-size { margin-left: auto; font: 600 12.5px var(--mono); color: var(--text); }
+.cl-what { font-size: 12px; color: var(--dim); margin-top: 3px; }
+.cl-after { font-size: 12px; color: var(--dim2); margin-top: 2px; }
+.cl-row.perm .cl-after { color: var(--amber); }
+.cl-busy:empty { display: none; }
+.cl-busy { font-size: 12px; color: var(--amber); margin-top: 3px; }
+.cl-nots summary { font-size: 12.5px; color: var(--dim); cursor: pointer; }
+.cl-nlist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.cl-not { font-size: 12px; color: var(--dim); }
+.cl-not b { color: var(--text); font-weight: 600; margin-right: 6px; }
