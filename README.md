@@ -4,9 +4,9 @@
 
 ## ⬇️ Baixar
 
-Pegue o **`Katana-Setup-v0.5.1.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Para atualizar, é só rodar o instalador da versão nova.
+Pegue o **`Katana-Setup-v0.5.2.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Para atualizar, é só rodar o instalador da versão nova.
 
-Prefere sem instalar? Pegue o **`Katana-v0.5.1-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
+Prefere sem instalar? Pegue o **`Katana-v0.5.2-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
 
 > Se o Windows mostrar "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**. Acontece com todo programa novo sem certificado pago; o código está todo aqui e o SHA-256 de cada arquivo está no Release.
 
@@ -23,7 +23,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
 | 🧹 **Faxina honesta**: mostra o que ocupa espaço (temporários, caches de jogo, Discord, FiveM, clipes antigos), explica cada item e limpa só o que você marcar | ✅ pronto |
 | 🎮 **Modo Jogo**: quando um jogo abre em tela cheia, pausa os programas que você escolher, troca o perfil de áudio e liga o Overlay e os Clipes; quando ele fecha, volta tudo como estava | ✅ pronto |
-| 🔗 **Compartilhar clipes por link**: manda uma cópia leve do clipe e devolve um link que toca dentro do Discord; some sozinho em até 7 dias. Opcional: só sai do PC o clipe que você compartilhar | 🧪 em teste |
+| 🔗 **Compartilhar clipes por link**: um clique manda uma cópia leve do clipe e copia um link que toca dentro do Discord; some sozinho em até 7 dias. Só sai do PC o clipe que você compartilhar | ✅ pronto |
 
 ## 🎙️ Microfone Limpo
 
@@ -81,6 +81,7 @@ Aconteceu algo bom no jogo? Aperte o atalho (de fábrica **Ctrl + Alt + F9**, tr
 O Katana usa o [FFmpeg](https://ffmpeg.org) (licença LGPL, build de [BtbN](https://github.com/BtbN/FFmpeg-Builds)) para gravar e montar os vídeos. A licença vai junto, na pasta `ffmpeg`.
 
 - **Copiar para o Discord** (no player ou no cartão do clipe): faz uma cópia de até 20 MB (o limite do Discord grátis) em H.264, 720p ou 480p conforme a duração, com o som "Tudo junto", e copia o arquivo. No Discord ou no WhatsApp é só **Ctrl+V**. O original não muda e nada é enviado pelo Katana: quem envia é você, ao colar.
+- **Link** (no cartão do clipe) ou **Compartilhar link** (no player): manda essa mesma cópia leve e já copia um link. Colado no Discord, o vídeo aparece tocando na conversa. Depois de enviado, o botão vira **Copiar link**, e o mesmo clipe não sobe de novo. Na primeira vez você vê os termos de uso e só envia se aceitar. Os links somem sozinhos em 7 dias (ou 1 ou 3, em Configurações), e quem abrir pode denunciar um clipe que quebre as regras. Para esconder o botão: Configurações → Compartilhar clipes por link.
 
 ## 🎚️ Perfis de Áudio
 
