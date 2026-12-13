@@ -20,7 +20,7 @@ Um app que fica perto do relógio do Windows e junta ferramentas que fazem falta
 | 🎚️ **Perfis de Áudio**: um clique troca fone/caixa, microfone e volumes (`Fone para call`, `Caixa para filme`...) | ✅ pronto |
 | 📊 **Overlay de FPS**: FPS, 1% low, CPU e GPU num canto da tela enquanto você joga, sem mexer no jogo | ✅ pronto |
 | 🧹 **Faxina honesta**: mostra o que ocupa espaço (temporários, caches de jogo, Discord, FiveM, clipes antigos), explica cada item e limpa só o que você marcar | ✅ pronto |
-| 🎮 Modo Jogo | planejado |
+| 🎮 **Modo Jogo**: quando um jogo abre em tela cheia, troca o perfil de áudio e liga o Overlay e os Clipes; quando ele fecha, volta tudo como estava | ✅ pronto |
 
 ## 🎙️ Microfone Limpo
 
@@ -102,6 +102,17 @@ Um quadrinho num canto da tela com o **FPS** do jogo, o **1% low** (a média dos
 - Jogos DirectX 9 a 12 aparecem; alguns jogos OpenGL/Vulkan podem ficar sem FPS (CPU e GPU continuam).
 - Precisa que a sua conta esteja no grupo **Usuários de log de desempenho** do Windows. Se não estiver, o Katana avisa e mostra só CPU e GPU.
 
+## 🎮 Modo Jogo
+
+Abriu o jogo, o Katana se arruma sozinho; fechou o jogo, tudo volta como estava.
+
+- **Ao abrir um jogo em tela cheia:** troca para o Perfil de Áudio que você escolher e liga o Overlay de FPS e/ou os Clipes.
+- **Ao fechar o jogo:** desliga só o que ele mesmo ligou e devolve o som de antes, inclusive o dispositivo de comunicação que o Discord usa. Alt+Tab não desfaz nada: só conta quando o jogo fecha de verdade.
+- Se você mexer no som durante o jogo, ele respeita e não volta o som por cima da sua mudança.
+- **Por jogo:** cada jogo aparece sozinho na lista na primeira vez que abre. Dá para desligar o Modo Jogo num jogo ou escolher outro perfil só para ele.
+- Se o Katana fechar ou cair no meio de um jogo, ele desfaz tudo ao sair ou na próxima vez que abrir.
+- Não mexe no Windows por conta própria: nada de "Não perturbe", plano de energia ou fechar programas. Só usa o que o Katana já faz.
+
 ## 🧹 Faxina honesta
 
 Mostra **quanto** cada coisa ocupa, **o que é** e **o que acontece se limpar**. Você marca, confere a lista e confirma.
@@ -156,6 +167,7 @@ katana/
     clips/          Clipes: recorder.py (FFmpeg gravando a tela em pedaços de 1 s + montagem do MP4)
     audio_profiles/ Perfis de Áudio: devworker.py (processo separado que fala com o Windows via pycaw)
     fps_overlay/    Overlay de FPS: overlay.py (janela transparente por cima do jogo)
+    game_mode/      Modo Jogo: detecta o jogo, aplica e desfaz (perfil, Overlay, Clipes)
     cleanup/        Faxina honesta: scan.py (o que medir, onde e como apagar com segurança)
   core/fps.py       FPS pelos eventos do Windows (ETW: Present do DXGI/D3D9) + CPU/GPU
   core/audiohub.py  um processo de captura de som dividido entre Replay e Clipes
@@ -179,6 +191,7 @@ tools/make_icon.py  gera o ícone
   - `tests\clips_sync.py`: monta clipes com imagem e som de teste e mede a sincronia (sem gravar a sua tela).
   - `tests\fps_overlay_test.py`: contas de FPS com horários sintéticos e a janela do overlay conferida pelo Windows (sem print da tela).
   - `tests\cleanup_test.py`: Faxina numa pasta falsa cheia de armadilhas (junção para fora, arquivo aberto, arquivo novo).
+  - `tests\game_mode_test.py`: Modo Jogo com um jogo de mentira e dispositivos de som de mentira.
   - `tests\audiohub_test.py`: Replay e Clipes dividindo o mesmo processo de som (bipes sintéticos).
 - `set KATANA_REPLAY_FAKE=1`: o Replay grava bipes sintéticos em vez do som de verdade (para testes).
 - `set KATANA_AUDIODEV_FAKE=1`: os Perfis de Áudio usam dispositivos de mentira (para testes).

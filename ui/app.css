@@ -382,3 +382,18 @@ input[type=range]::-webkit-slider-thumb {
 .cl-not b { color: var(--text); font-weight: 600; margin-right: 6px; }
 .mod-foot .st { min-width: 0; }
 .cl-tag { font: 600 9.5px var(--mono); letter-spacing: .1em; color: var(--amber); border: 1px solid #5a4318; border-radius: 99px; padding: 2px 7px; }
+
+/* ------------------------------------------------------------ Modo Jogo */
+.field.games { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.gm-list { display: flex; flex-direction: column; gap: 6px; }
+.gm-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel2); }
+.gm-row.playing { border-color: #2d4a39; background: #111a15; }
+.gm-row.off .gm-name { color: var(--dim2); }
+.gm-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-tag { display: none; font: 600 9.5px var(--mono); letter-spacing: .12em; color: var(--green); border: 1px solid #2d4a39;
+  border-radius: 99px; padding: 2px 7px; }
+.gm-row.playing .gm-tag { display: inline-block; }
+.gm-row select { width: 190px; flex: none; appearance: none; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; }
+.gm-row select:disabled { opacity: .5; }

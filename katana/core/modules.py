@@ -26,6 +26,7 @@ class Module:
     ready: bool = True      # False = aparece como "em breve" e não liga
     needs_admin: bool = False
     category: str = "audio"  # em qual quadro da tela Módulos aparece (ver CATEGORIES)
+    registry: "Registry | None" = None   # preenchido pelo Registry
 
     def __init__(self, config: "Config", changed: Callable[[], None]) -> None:
         self.config = config
@@ -146,6 +147,8 @@ class Registry:
         self.modules: dict[str, Module] = {}
         for cls in classes:
             self.modules[cls.id] = cls(config, self._emit)
+        for m in self.modules.values():
+            m.registry = self
 
     def on_change(self, fn: Callable[[], None]) -> None:
         self._listeners.append(fn)

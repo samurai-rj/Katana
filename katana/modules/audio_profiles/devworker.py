@@ -5,7 +5,8 @@ Abre quando precisa e fecha sozinho depois de IDLE segundos sem comandos.
 
 Protocolo: uma linha JSON por comando no stdin, uma linha JSON de resposta no stdout.
     {"cmd": "state"}
-    {"cmd": "apply", "out": id|null, "in": id|null, "comm": bool, "vol_out": 0-100|null, "vol_in": 0-100|null}
+    {"cmd": "apply", "out": id|null, "in": id|null, "comm": bool, "vol_out": 0-100|null, "vol_in": 0-100|null,
+     "comm_out": id|null, "comm_in": id|null}   (comm_*: só o dispositivo de comunicação, para desfazer o Modo Jogo)
 
 KATANA_AUDIODEV_FAKE=1: dispositivos de mentira na memória (testes sem mexer no áudio de verdade).
 """
@@ -44,6 +45,12 @@ class Fake:
                 self.d[kind] = dev
                 if c.get("comm", True):
                     self.d["comm_" + kind] = dev
+        for kind in ("out", "in"):
+            dev = c.get("comm_" + kind)
+            if dev:
+                if dev not in self.vol:
+                    raise RuntimeError("dispositivo não encontrado")
+                self.d["comm_" + kind] = dev
         if c.get("vol_out") is not None:
             self.vol[self.d["out"]] = int(c["vol_out"])
         if c.get("vol_in") is not None:
@@ -104,6 +111,9 @@ class Real:
             self.AU.SetDefaultDevice(c["out"], roles)
         if c.get("in"):
             self.AU.SetDefaultDevice(c["in"], roles)
+        for key in ("comm_out", "comm_in"):
+            if c.get(key):
+                self.AU.SetDefaultDevice(c[key], [self.ERole.eCommunications])
         st = self.state()
         if c.get("vol_out") is not None and st["default_out"]:
             self._set_volume(st["default_out"], c["vol_out"])

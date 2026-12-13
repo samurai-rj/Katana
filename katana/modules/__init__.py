@@ -6,9 +6,10 @@ from .clean_mic import CleanMic
 from .cleanup import Cleanup
 from .clips import Clips
 from .fps_overlay import FpsOverlay
+from .game_mode import GameMode
 from .replay import Replay
 
-ALL = [CleanMic, Replay, Clips, AudioProfiles, FpsOverlay, Cleanup]
+ALL = [CleanMic, Replay, Clips, AudioProfiles, FpsOverlay, GameMode, Cleanup]
 
 if os.environ.get("KATANA_DEV") == "1":
     from .demo import Demo

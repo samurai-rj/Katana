@@ -14,6 +14,7 @@ const ICONS = {
   clips: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/><circle cx="7.5" cy="10" r="1.3" fill="currentColor" stroke="none"/></svg>',
   profiles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
   fps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 16.5a8.5 8.5 0 1 1 17 0"/><path d="M12 16.5l4-5"/><circle cx="12" cy="16.5" r="1.3" fill="currentColor" stroke="none"/><path d="M6.5 16.5h1M16.5 16.5h1M12 9v1"/></svg>',
+  gamepad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 8h10a4 4 0 014 4v2.5a2.5 2.5 0 01-4.6 1.4L15 14H9l-1.4 1.9A2.5 2.5 0 013 14.5V12a4 4 0 014-4z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11.5" r=".6" fill="currentColor"/><circle cx="17" cy="13" r=".6" fill="currentColor"/></svg>',
   broom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 3.5l-4 8"/><path d="M6.5 11.5h8l2 9h-12z"/><path d="M8.5 15.5v5M12.5 15.5v5"/></svg>',
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.5h10.4a1.8 1.8 0 0 0 1.6-2.5l-5.3-9.3V3.5"/><path d="M7.5 14.5h9"/></svg>',
 };
@@ -180,7 +181,7 @@ const fmt = (f, v) => `${f.key === "gain" && v > 0 ? "+" : ""}${v}${f.unit || ""
 
 function makeField(mid, f) {
   // <label> repassa cliques para o 1º botão dentro dele: listas e botões usam <div>
-  const el = document.createElement(["profiles", "button", "hotkey", "duration", "cleanup"].includes(f.type) ? "div" : "label");
+  const el = document.createElement(["profiles", "button", "hotkey", "duration", "cleanup", "games"].includes(f.type) ? "div" : "label");
   el.className = "field " + f.type;
   el.dataset.key = f.key;
   const send = async (v) => {
@@ -244,6 +245,8 @@ function makeField(mid, f) {
     return el;
   } else if (f.type === "cleanup") {
     return makeCleanup(mid, el);
+  } else if (f.type === "games") {
+    return makeGames(mid, el);
   } else if (f.type === "hotkey") {
     el.innerHTML = `<span class="lab"></span><button class="hk" type="button"></button>
       <small class="hk-tip">Clique para trocar</small><small class="hk-warn" hidden></small>`;
@@ -317,6 +320,68 @@ function updateProfiles(el, f) {
     list.appendChild(row);
   });
   $(".pnew", el).hidden = f.value.length >= f.max;
+}
+
+// ------------------------------------------------------------ Modo Jogo: jogos já vistos
+function makeGames(mid, el) {
+  el.innerHTML = '<span class="lab"></span><div class="gm-list"></div>';
+  $(".lab", el).textContent = "Jogos";
+  const act = async (key, v) => {
+    try {
+      render(await api().set_module_setting(mid, key, v));
+    } catch (e) {
+      toast(errText(e));
+    }
+  };
+  const list = $(".gm-list", el);
+  list.addEventListener("change", (e) => {
+    const row = e.target.closest(".gm-row");
+    if (!row) return;
+    if (e.target.matches("input[type=checkbox]")) act("game", { key: row.dataset.key, on: e.target.checked });
+    else if (e.target.matches("select")) act("game", { key: row.dataset.key, profile: e.target.value });
+  });
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act=forget]");
+    if (!b) return;
+    e.preventDefault();
+    const row = b.closest(".gm-row");
+    if (confirm(`Esquecer "${$(".gm-name", row).textContent}"? Se ele abrir de novo, volta para a lista.`)) act("forget", row.dataset.key);
+  });
+  return el;
+}
+
+function updateGames(el, f) {
+  const list = $(".gm-list", el);
+  const sig = JSON.stringify([f.value, f.profiles]);
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.innerHTML = "";
+  if (!f.value.length) {
+    list.innerHTML = '<div class="pempty">Nenhum jogo ainda. Abra um jogo em tela cheia e ele aparece aqui sozinho.</div>';
+    return;
+  }
+  for (const g of f.value) {
+    const row = document.createElement("div");
+    row.className = "gm-row" + (g.playing ? " playing" : "") + (g.on ? "" : " off");
+    row.dataset.key = g.key;
+    row.innerHTML = `<label class="switch small" title="Usar o Modo Jogo neste jogo"><input type="checkbox"><i></i></label>
+      <b class="gm-name"></b><span class="gm-tag">JOGANDO</span>
+      <select title="Perfil de áudio neste jogo"></select>
+      <button class="btn icon danger" data-act="forget" title="Esquecer este jogo">✕</button>`;
+    $("input", row).checked = g.on;
+    $(".gm-name", row).textContent = g.name;
+    const sel = $("select", row);
+    for (const o of f.profiles) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      sel.appendChild(opt);
+    }
+    sel.value = g.profile;
+    sel.disabled = !g.on;
+    $("[data-act=forget]", row).disabled = g.playing;
+    list.appendChild(row);
+  }
 }
 
 // ------------------------------------------------------------ Faxina honesta
@@ -429,6 +494,7 @@ function updateCleanup(el, f) {
 function updateField(el, f) {
   if (f.type === "profiles") return updateProfiles(el, f);
   if (f.type === "cleanup") return updateCleanup(el, f);
+  if (f.type === "games") return updateGames(el, f);
   const busy = el.contains(document.activeElement) && document.activeElement.type === "range";
   if (f.type === "bool") $("input", el).checked = !!f.value;
   else if (f.type === "hotkey") {

@@ -80,15 +80,15 @@ def hwnd_katana():
 def driver(app: kapp.App) -> None:
     try:
         check("janela carregou", wait(lambda: app.loaded, 15))
-        check("interface renderizou 7 módulos (6 + teste)",
-              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 7))
+        check("interface renderizou 8 módulos (7 + teste)",
+              wait(lambda: js(app, "document.querySelectorAll('.mod').length") == 8))
         ver = js(app, "document.querySelector('#ver').textContent")
         check("versão aparece", ver and ver.startswith("v" + __import__("katana").__version__), ver)
         cats = js(app, "[...document.querySelectorAll('#mods .cat')].map(c => c.querySelector('h2').textContent + ':' + "
                        "[...c.querySelectorAll('.mod h3')].map(h => h.textContent).join('|')).join(' / ')")
         check("módulos separados em quadros (Áudio / Clipes e vídeo / Jogo / Outros)",
               cats and cats.startswith("Áudio:Microfone Limpo|Replay de Áudio|Perfis de Áudio / Clipes e vídeo:Clipes"
-                                       " / Jogo:Overlay de FPS"), cats)
+                                       " / Jogo:Overlay de FPS|Modo Jogo"), cats)
         ico = js(app, "[...document.querySelectorAll('.mod')].some(m => m.querySelector('h3').textContent === 'Overlay de FPS' "
                      "&& m.querySelector('.mod-ico').innerHTML.includes('M12 16.5l4-5'))")
         check("Overlay de FPS com ícone próprio", ico, ico)
@@ -351,6 +351,28 @@ def driver(app: kapp.App) -> None:
         check("com as 2 confirmações, apaga e desmarca", wait(lambda: not wer.exists() and not fx.cleaning, 8)
               and wait(lambda: "wer" not in fx._logs_on, 3))
         js_call(app, "window.pywebview.api.set_module('cleanup', false)")
+
+        # ---------------- Modo Jogo (a detecção fica desligada: um jogo seu aberto não pode mexer no teste)
+        from katana.modules import game_mode as kgm
+        kgm.GameMode.detect = staticmethod(lambda: None)
+        gmm = app.registry.modules["game_mode"]
+        gcard = "[...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Modo Jogo')"
+        check("Modo Jogo com ícone próprio", js(app, f"{gcard}.querySelector('.mod-ico').innerHTML.includes('M8 10.5v3')"))
+        js_call(app, "window.pywebview.api.set_module('game_mode', true)")
+        check("Modo Jogo liga e espera um jogo", gmm.running and
+              wait(lambda: js(app, f"{gcard}.querySelector('.st').textContent") == "Esperando um jogo em tela cheia", 3))
+        check("lista de jogos vazia explica o que fazer",
+              wait(lambda: "Abra um jogo" in (js(app, f"{gcard}.querySelector('.gm-list').textContent") or ""), 3))
+        opts = js(app, f"[...{gcard}.querySelectorAll('select')][0].options.length")
+        check("perfil ao jogar lista 'Não trocar' + os perfis salvos", opts == 1 + len(app.registry.modules['audio_profiles'].profiles), opts)
+        gmm.cfg.setdefault("games", {})["teste.exe"] = {"name": "Jogo de teste", "on": True, "profile": "default", "first": 1}
+        js_call(app, "window.pywebview.api.set_module_setting('game_mode', 'overlay', true)")
+        check("jogo aparece na lista com liga/desliga e perfil",
+              wait(lambda: js(app, f"{gcard}.querySelector('.gm-row .gm-name')?.textContent") == "Jogo de teste", 3))
+        js(app, f"{gcard}.querySelector('.gm-row input').click()")
+        check("desligar o jogo pela lista salva", wait(lambda: gmm.cfg["games"]["teste.exe"]["on"] is False, 3))
+        js_call(app, "window.pywebview.api.set_module('game_mode', false)")
+        check("Modo Jogo desliga", not gmm.running)
 
         # liga o módulo de teste pela interface
         js_call(app, "window.pywebview.api.set_module('demo', true)")
