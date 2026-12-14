@@ -19,6 +19,7 @@ from .core.tray import Tray
 from .modules import ALL
 
 log = logging.getLogger("katana")
+_VIS_LOCK = threading.Lock()       # avisos de janela visível/escondida para a página, um por vez
 DEV = os.environ.get("KATANA_DEV") == "1"
 
 
@@ -354,10 +355,15 @@ class App:
 
     def _tell_visible(self, on: bool) -> None:
         """Avisa a página: com a janela escondida ou minimizada, as prévias em vídeo param e soltam o arquivo.
-        Em outra thread: hide() também roda no evento 'closing' (thread da janela), e evaluate_js ali travaria."""
+        Em outra thread: hide() também roda no evento 'closing' (thread da janela), e evaluate_js ali travaria.
+        Cada envio manda o estado MAIS RECENTE: esconder+mostrar rápido não chega trocado na página."""
+        self._vis_want = on
+
         def run():
             try:
-                self.window.evaluate_js(f"window.katanaVisible && katanaVisible({'true' if on else 'false'})")
+                with _VIS_LOCK:                # um envio por vez, cada um lendo o estado da hora
+                    now = self._vis_want
+                    self.window.evaluate_js(f"window.katanaVisible && katanaVisible({'true' if now else 'false'})")
             except Exception:
                 log.debug("katanaVisible", exc_info=True)
         threading.Thread(target=run, daemon=True, name="katana-visible").start()

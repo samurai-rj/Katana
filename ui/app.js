@@ -1087,7 +1087,8 @@ function pvSync() {
   if (PV.hoverEl && !PV.hoverEl.isConnected) { clearTimeout(PV.hoverTimer); PV.hoverEl = null; }
   const v = $("#hero-media video.pv");
   if (!v) return;
-  const on = PV.visible && $("#page-library").classList.contains("on") && $("#player").hidden && !PV.hoverEl && !LIB.picking;
+  const on = PV.visible && $("#page-library").classList.contains("on") && $("#player").hidden && !PV.hoverEl && !LIB.picking
+    && !matchMedia("(prefers-reduced-motion: reduce)").matches;   // "reduzir movimento" do Windows: destaque fica parado
   if (on) v.play().catch(() => {}); else v.pause();
 }
 function heroMedia(c) {
