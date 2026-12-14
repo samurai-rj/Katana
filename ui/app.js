@@ -34,6 +34,7 @@ function go(page) {
   if (openId) setOpen(null);
   $("#lib-search").hidden = page !== "library";
   $("main").scrollTop = 0;
+  pvSync();
   if (page === "library") loadLibrary();
   if (page === "settings" || page === "library") loadShare();
 }
@@ -1032,7 +1033,74 @@ function renderHero() {
   heroMedia(c);
 }
 function heroAccent() {}                  // cor por jogo: Tarefa 5
-function heroMedia() {}                   // vídeo do destaque: Tarefa 4
+
+// ------------------------------------------------------------ prévia viva (sem som; uma por vez; nada com a janela escondida)
+const PV = { visible: true, hoverEl: null, hoverTimer: 0 };
+function pvKill(v) {
+  if (!v) return;
+  v.pause();
+  v.removeAttribute("src");
+  v.load();                                   // solta o arquivo e a memória do vídeo
+  v.remove();
+}
+function pvMake(url) {
+  const v = document.createElement("video");
+  v.className = "pv";
+  v.muted = true;
+  v.loop = true;
+  v.playsInline = true;
+  v.preload = "metadata";
+  v.disablePictureInPicture = true;
+  v.addEventListener("error", () => pvKill(v));   // não carregou: fica a miniatura parada
+  v.src = url;
+  return v;
+}
+// o destaque só toca com a janela à vista, na tela Clipes, sem clipe aberto, sem prévia de miniatura e fora do modo seleção
+function pvSync() {
+  if (PV.hoverEl && !PV.hoverEl.isConnected) { clearTimeout(PV.hoverTimer); PV.hoverEl = null; }
+  const v = $("#hero-media video.pv");
+  if (!v) return;
+  const on = PV.visible && $("#page-library").classList.contains("on") && $("#player").hidden && !PV.hoverEl && !LIB.picking;
+  if (on) v.play().catch(() => {}); else v.pause();
+}
+function heroMedia(c) {
+  const media = $("#hero-media");
+  pvKill($("video.pv", media));
+  if (!c || !c.url || !PV.visible) return;
+  media.append(pvMake(c.url));
+  pvSync();
+}
+function pvHoverEnd() {
+  clearTimeout(PV.hoverTimer);
+  if (PV.hoverEl) pvKill($("video.pv", PV.hoverEl));
+  PV.hoverEl = null;
+  pvSync();
+}
+$("#lib-grid").addEventListener("mouseover", (e) => {
+  const th = e.target.closest(".clip .thumb");
+  if (!th || th === PV.hoverEl) return;
+  pvHoverEnd();
+  if (LIB.picking || !PV.visible) return;
+  PV.hoverEl = th;
+  pvSync();
+  PV.hoverTimer = setTimeout(() => {
+    const c = LIB.list.find((x) => x.name === th.closest(".clip").dataset.name);
+    if (!c || !c.url || PV.hoverEl !== th) return;
+    const v = pvMake(c.url);
+    th.append(v);
+    v.play().catch(() => {});
+  }, 250);
+});
+$("#lib-grid").addEventListener("mouseout", (e) => {
+  if (!PV.hoverEl || (e.relatedTarget && PV.hoverEl.contains(e.relatedTarget))) return;
+  if (e.target.closest(".thumb") === PV.hoverEl) pvHoverEnd();
+});
+// o Python avisa quando a janela some (bandeja/minimizada) ou volta
+window.katanaVisible = (on) => {
+  PV.visible = !!on;
+  if (!on) { pvHoverEnd(); $$("video.pv").forEach(pvKill); }
+  else if (HERO.c) heroMedia(HERO.c);
+};
 $("#hero-play").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
 $("#hero-edit").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
 $("#hero-share").addEventListener("click", (e) => {
@@ -1102,6 +1170,7 @@ function paintSel() {
   const shown = LIB.shown || [];
   $("#sel-all").textContent = shown.length && shown.every((c) => LIB.sel.has(c.name)) ? "Tirar todos" : "Selecionar todos";
   $$("#lib-grid .clip").forEach((el) => el.classList.toggle("sel", LIB.sel.has(el.dataset.name)));
+  if (on && PV.hoverEl) pvHoverEnd(); else pvSync();
 }
 
 function togglePick(c, range) {
@@ -1266,6 +1335,9 @@ async function openPlayer(c) {
   if (ED.busy) return toast("Espere terminar de salvar o clipe editado.");
   if (openId) setOpen(null);
   playing = c;
+  pvHoverEnd();
+  const hv = $("#hero-media video.pv");
+  if (hv) hv.pause();                          // o clipe aberto toca sozinho
   const seq = ++ED.seq;
   Object.assign(ED, { info: { name: c.name, title: c.title, dur: c.dur || 0, tracks: [], has_mix: false },
     a: 0, b: c.dur || 0, on: new Set(), prevKey: "", mode: "mix", drag: null });
@@ -1310,6 +1382,7 @@ function closePlayer() {
   $("#player").hidden = true;
   playing = null;
   ED.info = null;
+  pvSync();
   return true;
 }
 

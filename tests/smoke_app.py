@@ -275,6 +275,14 @@ def driver(app: kapp.App) -> None:
             check("filtros viram chips (começa em Tudo)", chips and chips.startswith("Tudo"), chips)
             check("lateral da galeria saiu; armazenamento no rodapé",
                   js(app, "!document.querySelector('.gal-side') && !!document.querySelector('#lib-foot #lib-folder')"))
+            pv = wait(lambda: js(app, "(v => !!v && v.muted && v.loop)(document.querySelector('#hero-media video.pv'))"), 4)
+            check("destaque tem vídeo de prévia sem som", pv, pv)
+            js(app, "katanaVisible(false)")
+            check("janela escondida: nenhuma prévia tocando nem carregada",
+                  js(app, "[...document.querySelectorAll('video.pv')].every(v => v.paused && !v.getAttribute('src'))"))
+            js(app, "katanaVisible(true)")
+            check("janela de volta: o destaque volta a tocar",
+                  wait(lambda: js(app, "!!document.querySelector('#hero-media video.pv')?.getAttribute('src')"), 4))
             # ver e editar na mesma tela: faixas no painel, régua de tempo, "Salvar" só depois de editar
             ntr = wait(lambda: js(app, "document.querySelectorAll('#ed-tracks .ed-track').length"), 4)
             check("clipe aberto já é o editor: faixas de som, régua e 'Salvar' escondido sem edição",

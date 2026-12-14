@@ -254,6 +254,8 @@ class App:
         )
         self.window.events.closing += self._on_closing
         self.window.events.loaded += self._on_loaded
+        self.window.events.minimized += lambda: self._tell_visible(False)
+        self.window.events.restored += lambda: self._tell_visible(self.visible)
         self.registry.on_change(self._changed)
         self._hint_shown = not appcfg["first_run"]
         appcfg["first_run"] = False
@@ -322,6 +324,7 @@ class App:
         if self.loaded:
             return
         self.loaded = True
+        self._tell_visible(self.visible)
         if not self.visible:        # abriu direto na bandeja (início com o Windows)
             threading.Timer(1.0, lambda: (not self.visible) and webmem.set_idle(self.window, True)).start()
 
@@ -349,6 +352,16 @@ class App:
         self.hide()
         return False  # fechar = esconder; o Katana continua na bandeja
 
+    def _tell_visible(self, on: bool) -> None:
+        """Avisa a página: com a janela escondida ou minimizada, as prévias em vídeo param e soltam o arquivo.
+        Em outra thread: hide() também roda no evento 'closing' (thread da janela), e evaluate_js ali travaria."""
+        def run():
+            try:
+                self.window.evaluate_js(f"window.katanaVisible && katanaVisible({'true' if on else 'false'})")
+            except Exception:
+                log.debug("katanaVisible", exc_info=True)
+        threading.Thread(target=run, daemon=True, name="katana-visible").start()
+
     def show(self) -> None:
         try:
             webmem.set_idle(self.window, False)
@@ -357,10 +370,12 @@ class App:
             self.visible = True
             ui_visible.set()
             self.push()
+            self._tell_visible(True)
         except Exception:
             log.debug("show falhou", exc_info=True)
 
     def hide(self) -> None:
+        self._tell_visible(False)
         self.visible = False
         ui_visible.clear()
         self.window.hide()
