@@ -1,6 +1,6 @@
 """Gravação contínua da tela para os Clipes.
 
-O FFmpeg grava a tela (Desktop Duplication, `ddagrab`) com o chip de vídeo da placa e corta em pedaços de
+O FFmpeg grava a tela (Desktop Duplication, `ddagrab`) ou uma janela (`gfxcapture`; ver core/capture.py) com o chip de vídeo da placa e corta em pedaços de
 1 s numa pasta temporária, reaproveitando sempre os mesmos nomes (só ficam os últimos minutos).
 Cada quadro leva o horário do relógio do PC no instante da captura (`setpts=RTCTIME`), então sabemos o horário
 exato de cada pedaço e dá para juntar com o som (que o worker de áudio guarda pelo mesmo relógio).
@@ -114,7 +114,9 @@ class VideoRing:
         self.hold_from = 0.0
 
     # ------------------------------------------------------------ ligar/desligar
-    def start(self, fps: int = 60, quality: str = "alta", keep_secs: int = 120, keep_old: bool = False) -> None:
+    def start(self, fps: int = 60, quality: str = "alta", keep_secs: int = 120, keep_old: bool = False,
+              source: str = "") -> None:
+        """source: o filtro de captura (core.capture); vazio = monitor principal pelo ddagrab."""
         if not paths.FFMPEG.exists():
             raise RuntimeError("FFmpeg não encontrado (pasta ffmpeg do Katana)")
         if self.alive:                              # nunca dois FFmpeg gravando ao mesmo tempo
@@ -139,7 +141,7 @@ class VideoRing:
             src = (f"testsrc2=size=1280x720:rate={fps},realtime,{STAMP},"
                    f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='lt(mod(t,1),0.1)',format=yuv420p")
         else:
-            src = f"ddagrab=output_idx=0:framerate={fps}:draw_mouse=1,{STAMP}"
+            src = f"{source or f'ddagrab=output_idx=0:framerate={fps}:draw_mouse=1'},{STAMP}"
             if enc != "h264_nvenc":                 # nvenc lê direto da memória da placa; os outros precisam baixar
                 src += ",hwdownload,format=bgra,format=nv12"
         cmd = [str(paths.FFMPEG), "-hide_banner", "-loglevel", "info", "-nostats",

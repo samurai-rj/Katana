@@ -10,7 +10,7 @@ import time
 import winsound
 from datetime import datetime
 
-from ...core import audiohub, gameinfo, notify, paths
+from ...core import audiohub, capture, gameinfo, notify, paths
 from ...core.hotkeys import CHOICES, hotkeys, label
 from ...core.hotkeys import normalize as hotkeys_normalize
 from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
@@ -22,6 +22,7 @@ log = logging.getLogger("katana.clips")
 DEFAULT_HK = "ctrl+alt+f9"       # o Replay de Áudio usa Ctrl+Alt+F10
 DEFAULT_REC_HK = "ctrl+alt+f8"   # gravação longa: aperta para começar, aperta de novo para terminar
 QUALITIES = {"alta": "Alta (arquivo maior)", "media": "Média", "leve": "Leve (arquivo menor)"}
+RETARGET_EVERY = 2.0             # "só o jogo"/"janela": de quanto em quanto tempo confere se o alvo mudou
 
 
 def fmt_secs(s: int) -> str:
@@ -69,6 +70,7 @@ class Clips(Module):
         self._vlock = threading.Lock()      # reiniciar a gravação: um de cada vez (ajuste x vigia)
         self.rec = LongRec(self)
         self._rec_hid: int | None = None
+        self.target: capture.Target | None = None    # o que está sendo gravado agora
 
     # ------------------------------------------------------------ config
     def _get(self, key, default):
@@ -135,12 +137,35 @@ class Clips(Module):
             except Exception:
                 log.debug("mic", exc_info=True)
 
-    def _start_video(self, keep_old: bool = False) -> None:
+    # ------------------------------------------------------------ o que gravar
+    @property
+    def cap_mode(self) -> str:
+        v = str(self._get("capture", "screen"))
+        return "window" if v.startswith("window:") else v if v in ("screen", "game") else "screen"
+
+    @property
+    def cap_window(self) -> str:
+        v = str(self._get("capture", ""))
+        return v.split(":", 1)[1] if v.startswith("window:") else ""
+
+    def _want(self) -> capture.Target | None:
+        try:
+            return capture.resolve(self.cap_mode, self.cap_window, self.audio.game, str(self._get("monitor", "")),
+                                   int(self._get("fps", 60)))
+        except Exception:  # noqa: BLE001
+            log.debug("alvo da captura", exc_info=True)
+            return None
+
+    def _start_video(self, keep_old: bool = False, target: capture.Target | None = None) -> None:
         with self._vlock:
             if self._stopping:                 # desligaram enquanto esperava a vez
                 return
+            t = target or self._want()
             self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=self.secs + 2,
-                             keep_old=keep_old)
+                             keep_old=keep_old, source=t.src if t else "")
+            if t != self.target:
+                log.info("gravando: %s (%s)", t.label if t else "monitor principal", t.src if t else "padrão")
+            self.target = t
 
     # ------------------------------------------------------------ ligar/desligar
     def start(self) -> None:
@@ -183,10 +208,24 @@ class Clips(Module):
         esperando mais entre as tentativas (até 10 s), mas nunca desiste sozinho."""
         fails = 0
         next_try = 0.0
+        next_look = time.monotonic() + RETARGET_EVERY
         while not self._stopping:
             time.sleep(0.25)
             if self._stopping:
                 break
+            # "só o jogo"/"uma janela": o jogo abriu, fechou, minimizou ou foi para outro monitor -> troca o que
+            # grava. O que já foi gravado continua valendo (keep_old), e o tamanho do vídeo não muda.
+            if self.cap_mode != "screen" and self.video.alive and time.monotonic() >= next_look:
+                next_look = time.monotonic() + RETARGET_EVERY
+                want = self._want()
+                if want is not None and want != self.target and not self._vlock.locked():
+                    log.info("captura muda: %s -> %s", self.target.label if self.target else "?", want.label)
+                    try:
+                        self._start_video(keep_old=True, target=want)
+                    except Exception:  # noqa: BLE001
+                        log.warning("não deu para trocar a captura", exc_info=True)
+                    self.notify_changed()
+                continue
             if not self.video.alive and not self._vlock.locked():
                 if time.monotonic() < next_try:
                     continue
@@ -297,7 +336,8 @@ class Clips(Module):
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
         game = self.audio.game.rsplit(".", 1)[0] if self.audio.game else ""
         extra = (f" · som do jogo: {game}" if game else "") + (" · Discord separado" if self.audio.discord else "")
-        return f"Gravando · {hk} salva os últimos {fmt_secs(self.secs)}{extra}", "ok"
+        where = f" · gravando: {self.target.label}" if self.target and self.cap_mode != "screen" else ""
+        return f"Gravando · {hk} salva os últimos {fmt_secs(self.secs)}{where}{extra}", "ok"
 
     def live(self) -> dict | None:
         if not self.running:
@@ -333,6 +373,7 @@ class Clips(Module):
              "options": [{"value": k, "label": v} for k, v in QUALITIES.items()]},
             {"key": "fps", "label": "Quadros por segundo", "type": "select", "value": str(self._get("fps", 60)),
              "options": [{"value": "60", "label": "60 (mais suave)"}, {"value": "30", "label": "30 (mais leve)"}]},
+            *self._capture_fields(),
             {"key": "mic", "label": "Microfone", "type": "select", "value": self._get("mic", "") or (mics[0] if mics else ""),
              "options": [{"value": m, "label": m} for m in mics] or [{"value": "", "label": "nenhum encontrado"}]},
             {"key": "with_mic", "label": "Gravar minha voz (faixa separada)", "type": "bool",
@@ -342,6 +383,39 @@ class Clips(Module):
             {"key": "beep", "label": "Bipe ao salvar", "type": "bool", "value": bool(self._get("beep", True))},
             {"key": "save_now", "label": "Salvar agora", "type": "button"},
             {"key": "open_folder", "label": "Abrir pasta dos clipes", "type": "button"},
+        ]
+
+    def _capture_fields(self) -> list[dict]:
+        try:
+            mons = capture.monitors()
+            wins = capture.windows()
+        except Exception:  # noqa: BLE001
+            log.debug("lista de telas/janelas", exc_info=True)
+            mons, wins = [], []
+        cur = str(self._get("capture", "screen"))
+        opts = [{"value": "screen", "label": "Tela inteira (o monitor escolhido abaixo)"},
+                {"value": "game", "label": "Só o jogo (acha sozinho; sem jogo, grava a tela)"}]
+        seen = set()
+        for w in sorted(wins, key=lambda w: -w.area):
+            k = w.exe.lower()
+            if k in seen:
+                continue
+            seen.add(k)
+            opts.append({"value": f"window:{w.exe}", "label": f"Janela: {gameinfo.info(w.exe)['name']}"})
+        if cur.startswith("window:") and cur.split(":", 1)[1].lower() not in seen:
+            opts.append({"value": cur, "label": f"Janela: {gameinfo.nice_name(cur.split(':', 1)[1])} (fechada agora)"})
+        mon = capture.pick_monitor(str(self._get("monitor", "")), mons)
+        note = {"screen": "Grava tudo o que aparece no monitor: jogo, Discord, navegador, notificações.",
+                "game": "Grava só a janela do jogo que o Katana reconhecer. Sem jogo aberto (ou minimizado), grava o "
+                        "monitor. Janelas por cima do jogo não aparecem no clipe.",
+                "window": "Grava só essa janela, mesmo com outras por cima. Fechada ou minimizada, grava o monitor."}
+        return [
+            {"key": "capture", "label": "O que gravar", "type": "select", "value": cur if any(o["value"] == cur for o in opts)
+             else "screen", "options": opts, "note": note[self.cap_mode]},
+            {"key": "monitor", "label": "Monitor", "type": "select", "value": mon.device if mon else "",
+             "options": [{"value": m.device, "label": capture.monitor_label(m)} for m in mons]
+             or [{"value": "", "label": "nenhum encontrado"}],
+             "note": "O vídeo sai do tamanho desse monitor." if len(mons) > 1 else ""},
         ]
 
     def set_setting(self, key: str, value) -> None:
@@ -371,6 +445,16 @@ class Clips(Module):
             if self.running:                       # recomeça a gravação com o novo ajuste
                 self.rec.finish_now()              # (uma gravação longa rodando é salva antes)
                 self._start_video()                # (o start fecha a gravação anterior antes)
+        elif key in ("capture", "monitor"):
+            value = str(value)
+            if key == "capture" and not (value in ("screen", "game") or (value.startswith("window:") and len(value) > 7)):
+                raise ValueError(value)
+            if key == "monitor" and value not in {m.device for m in capture.monitors()}:
+                raise ValueError("Esse monitor não está ligado agora.")
+            self.cfg[key] = value
+            self.config.save()
+            if self.running:                       # troca na hora; o replay já gravado continua valendo
+                self._start_video(keep_old=True)
         elif key in ("with_mic", "beep", "auto_volume"):
             self.cfg[key] = bool(value)
             if key == "with_mic" and self.running:

@@ -65,6 +65,7 @@ O atalho usa o `RegisterHotKey` do Windows: o Katana **não lê o seu teclado**,
 Aconteceu algo bom no jogo? Aperte o atalho (de fábrica **Ctrl + Alt + F9**, troque pelo que quiser) e os últimos segundos viram um vídeo MP4, **só no seu PC** (nada é postado).
 
 - Salva **o tempo que você quiser, de 5 s a 10 min**, em 1080p, a **60 ou 30 quadros por segundo**. A tela mostra quanto isso ocupa enquanto grava (5 min em qualidade Média ≈ 450 MB temporários no disco e ≈ 200 MB de memória).
+- **O que gravar** (nas opções dos Clipes): a **tela inteira** de um monitor (escolha qual, se tiver mais de um), **só o jogo** (o Katana acha o jogo em tela cheia sozinho; janelas por cima dele, como o Discord, não aparecem no clipe) ou **uma janela** escolhida da lista. Com o jogo ou a janela fechados ou minimizados, grava o monitor, e a troca não apaga o replay. O vídeo sai sempre do tamanho do monitor.
 - O som vem em **faixas separadas**: *Tudo junto* (a que qualquer player toca), *Jogo*, *Discord*, *Outros sons* (música, navegador...) e *Microfone*. No editor dá para tirar a música e deixar só a call, ou tirar a call e deixar só o jogo.
 - **Biblioteca** (página *Clipes*): miniaturas, player dentro do Katana, renomear, mostrar na pasta e apagar (vai para a Lixeira).
 - **Editor**: arraste as alças vermelhas (ou *Começo aqui* / *Fim aqui*, teclas I e O), ligue/desligue faixas ouvindo a prévia e salve. Sai um clipe **novo**; o original não muda. Um clipe de 30 s em 1080p60 fica pronto em ~5 s numa GTX 1070.

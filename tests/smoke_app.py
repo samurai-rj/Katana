@@ -109,6 +109,14 @@ def driver(app: kapp.App) -> None:
                       "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));"
                       "r.push(!c.classList.contains('open'), document.querySelector('#scrim').hidden); return r.join(','); })()")
         check("opções abrem na gaveta lateral e Esc fecha", drw == "fixed,true,true,true", drw)
+        capq = js(app, "(() => { const c = [...document.querySelectorAll('.mod')].find(e => e.querySelector('h3').textContent === 'Clipes');"
+                       "const g = k => c.querySelector(`[data-key=\"${k}\"]`); const s = g('capture'), m = g('monitor');"
+                       "if (!s || !m) return 'faltando';"
+                       "const v = [...s.querySelectorAll('option')].map(o => o.value);"
+                       "return [v.includes('screen'), v.includes('game'), v.some(x => x.startsWith('window:')),"
+                       "m.querySelectorAll('option').length >= 1, !!s.querySelector('.sel-note').textContent].join(','); })()")
+        check("Clipes: escolher tela inteira, só o jogo, uma janela e o monitor (com explicação)",
+              capq == "true,true,true,true,true", capq)
         soon = js(app, "document.querySelectorAll('.mod.soon').length")
         check("nenhum módulo 'em breve' (os dois prontos)", soon == 0, str(soon))
 

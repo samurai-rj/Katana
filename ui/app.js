@@ -245,7 +245,7 @@ function makeField(mid, f) {
     r.addEventListener("input", () => ($(".val", el).textContent = fmt(f, +r.value)));
     r.addEventListener("change", () => send(+r.value));
   } else if (f.type === "select") {
-    el.innerHTML = '<span class="lab"></span><select></select>';
+    el.innerHTML = '<span class="lab"></span><select></select><small class="dur-note sel-note" hidden></small>';
     $("select", el).addEventListener("change", (e) => send(e.target.value));
   } else if (f.type === "profiles") {
     el.className = "field profiles";
@@ -657,6 +657,9 @@ function updateField(el, f) {
       }
     }
     if (document.activeElement !== s) s.value = f.value;
+    const n = $(".sel-note", el);
+    n.textContent = f.note || "";
+    n.hidden = !f.note;
   }
 }
 
