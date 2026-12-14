@@ -6,43 +6,48 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<!-- trilho lateral: só o essencial -->
-<aside id="side">
-  <div class="brand" title="Katana">
-    <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
-      <path d="M21 43 L35 29 L46.5 18.5 L53.5 11" stroke="#e2e5ea" stroke-width="5.5" stroke-linecap="round" fill="none"/>
-      <path d="M51.5 10 L56.5 7.5 L54.5 13.5 Z" fill="#e2e5ea"/>
-      <path d="M14.5 37.5 L26.5 49.5" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/>
-      <path d="M20 44 L8.5 55.5" stroke="var(--red)" stroke-width="6.5" stroke-linecap="round"/>
-    </svg>
-    <small id="ver">v—</small>
-  </div>
-
-  <nav id="nav">
-    <button data-page="library" class="on"><i data-icon="clips"></i>Clipes</button>
-    <button data-page="modules"><i data-icon="grid"></i>Ferramentas</button>
-    <button data-page="settings"><i data-icon="gear"></i>Ajustes</button>
-  </nav>
-
-  <div class="side-foot">
-    <button id="btn-hide" class="rail-btn" title="Esconder na bandeja (o Katana continua rodando perto do relógio)"><i data-icon="tray"></i></button>
-    <button id="btn-quit" class="rail-btn danger" title="Sair do Katana (desliga tudo)"><i data-icon="power"></i></button>
-  </div>
-</aside>
-
 <div id="shell">
-  <!-- o que o Katana está fazendo agora -->
+  <!-- barra do topo: marca, abas, o replay ao vivo e a engrenagem -->
   <header id="top">
+    <div class="brand" title="Katana">
+      <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
+        <path d="M21 43 L35 29 L46.5 18.5 L53.5 11" stroke="#e2e5ea" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+        <path d="M51.5 10 L56.5 7.5 L54.5 13.5 Z" fill="#e2e5ea"/>
+        <path d="M14.5 37.5 L26.5 49.5" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M20 44 L8.5 55.5" stroke="var(--red)" stroke-width="6.5" stroke-linecap="round"/>
+      </svg>
+      <span class="word">KAT<b>A</b>NA</span>
+    </div>
+
+    <nav id="nav">
+      <button data-page="library" class="on"><i data-icon="clips"></i>Clipes</button>
+      <button data-page="modules"><i data-icon="grid"></i>Ferramentas</button>
+    </nav>
+
+    <span class="sp"></span>
+
     <div id="rec" class="now off" title="O que a gravação está fazendo agora">
       <div class="now-art" id="now-art"><img id="now-icon" alt="" hidden><i class="rec-dot"></i></div>
       <div class="now-txt"><small id="now-sub">Clipes</small><b id="rec-text">Carregando…</b></div>
+      <div class="rec-meter" id="rec-meter" hidden title="Quanto do replay já está guardado (é isso que vira clipe)">
+        <div class="rec-track"><i id="rec-fill"></i></div><small id="rec-time"></small>
+      </div>
     </div>
     <div class="hkc-row" id="hk-chips" hidden>
       <button class="hkc" id="rec-save" title="Salva agora os últimos minutos gravados"><span class="keys" id="hk-clip"></span><span id="hk-clip-lbl">Clipe</span></button>
       <button class="hkc" id="rec-long" title="Começa a gravação longa (aperte de novo para terminar)"><span class="keys" id="hk-rec"></span><span id="hk-rec-lbl">Gravação longa</span></button>
     </div>
     <button class="btn small primary" id="rec-on" hidden>Ligar a gravação</button>
-    <span class="sp"></span>
+
+    <div class="gear" id="gear">
+      <button class="gear-btn" id="gear-btn" type="button" title="Ajustes, esconder e sair"><i data-icon="gear"></i></button>
+      <div class="gear-menu" id="gear-menu" hidden>
+        <button type="button" data-page="settings"><i data-icon="gear"></i>Ajustes</button>
+        <button type="button" id="btn-hide" title="O Katana continua rodando perto do relógio"><i data-icon="tray"></i>Esconder na bandeja</button>
+        <button type="button" id="btn-quit" class="danger" title="Desliga tudo"><i data-icon="power"></i>Sair do Katana</button>
+        <small id="ver">v—</small>
+      </div>
+    </div>
   </header>
 
   <div id="upd" class="upd" hidden>

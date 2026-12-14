@@ -27,6 +27,8 @@ $$("[data-icon]").forEach((el) => (el.innerHTML = ICONS[el.dataset.icon] || ""))
 // ------------------------------------------------------------ navegação
 function go(page) {
   $$("#nav button").forEach((x) => x.classList.toggle("on", x.dataset.page === page));
+  $("#gear").classList.toggle("on", page === "settings");
+  gearMenu(false);
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   if (playing) closePlayer();
   if (openId) setOpen(null);
@@ -35,7 +37,16 @@ function go(page) {
   if (page === "library") loadLibrary();
   if (page === "settings" || page === "library") loadShare();
 }
-$$("#nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+$$("#nav button, #gear [data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+
+// engrenagem: Ajustes, esconder na bandeja e sair
+function gearMenu(open) {
+  $("#gear-menu").hidden = !open;
+  $("#gear").classList.toggle("open", open);
+}
+$("#gear-btn").addEventListener("click", (e) => { e.stopPropagation(); gearMenu($("#gear-menu").hidden); });
+document.addEventListener("click", (e) => { if (!$("#gear").contains(e.target)) gearMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#gear-menu").hidden) { gearMenu(false); e.stopImmediatePropagation(); } }, true);
 
 // Ajustes: um assunto por vez
 $$("#cfg-nav button").forEach((b) =>
@@ -1729,6 +1740,8 @@ function renderRec(st) {
   $("#rec-on").hidden = true;
   $("#hk-chips").hidden = true;
   $("#now-sub").textContent = "Clipes";
+  $("#rec-meter").hidden = true;                    // desligado ou com erro: sem barra do replay
+  $("#rec-fill").style.width = "0%";
   NOW.on = false;
   if (!m || !m.ready) { pill.className = "now off"; text.textContent = "Clipes não disponível"; return paintNow(); }
   const f = (k) => (m.settings || []).find((x) => x.key === k);
@@ -1756,6 +1769,10 @@ function renderRec(st) {
 // a cada instante (com a janela aberta): o jogo de agora e o relógio da gravação longa
 function liveNow(d) {
   NOW.rec = d.rec || 0;
+  const f = Arena.fill(d.buf, d.secs);
+  $("#rec-meter").hidden = !f.label;
+  $("#rec-fill").style.width = f.pct + "%";
+  $("#rec-time").textContent = f.label;
   const exe = d.game || "";
   if (exe !== NOW.game.exe && exe !== NOW.asked) {
     NOW.asked = exe;
@@ -1772,6 +1789,8 @@ function liveNow(d) {
   paintNow();
 }
 
+// clicar na pílula do replay (gravando) salva o clipe na hora, igual ao atalho
+$("#rec").addEventListener("click", () => { if (NOW.on && NOW.rec >= 0 && !$("#rec-save").disabled) $("#rec-save").click(); });
 $("#rec-save").addEventListener("click", async (e) => {
   const b = e.currentTarget;
   b.disabled = true;

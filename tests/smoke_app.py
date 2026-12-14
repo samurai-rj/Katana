@@ -229,6 +229,12 @@ def driver(app: kapp.App) -> None:
         check("barra do topo: 'Clipando agora' com os atalhos do clipe e da gravação longa",
               bar and js(app, "document.querySelectorAll('#hk-chips kbd').length >= 4 && !document.querySelector('#rec-save').hidden"
                              " && !document.querySelector('#rec-long').hidden"), bar)
+        fill = wait(lambda: (lambda w: w and w != "0%" and w)(js(app, "document.querySelector('#rec-fill')?.style.width")), 8)
+        check("barra do topo: replay ao vivo enche e mostra o tempo",
+              fill and "/" in (js(app, "document.querySelector('#rec-time')?.textContent") or ""), fill)
+        check("Ajustes, esconder e sair ficam na engrenagem",
+              js(app, "!!document.querySelector('#gear [data-page=settings]') && !!document.querySelector('#gear #btn-hide')"
+                      " && !!document.querySelector('#gear #btn-quit') && !document.querySelector('#side')"))
         check("gravação longa tem atalho próprio (registrado)", cl._rec_hid is not None, cl.rec_combo)
         r = js_call(app, f"window.pywebview.api.set_module_setting('replay', 'hotkey', '{cl.combo}')")
         check("recusa atalho que já é do outro módulo (Clipes)", str(r).startswith("ERR") and "Clipes" in str(r)
