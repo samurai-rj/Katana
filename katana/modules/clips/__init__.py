@@ -14,6 +14,7 @@ from ...core import audiohub, capture, gameinfo, notify, paths
 from ...core.hotkeys import CHOICES, hotkeys, label
 from ...core.hotkeys import normalize as hotkeys_normalize
 from ...core.modules import Module, change_hotkey, duration_field, hotkey_field, parse_secs
+from . import ingame
 from .longrec import LongRec
 from .recorder import VideoRing, build_clip
 
@@ -273,12 +274,21 @@ class Clips(Module):
                 fails = 0
 
     # ------------------------------------------------------------ salvar
+    def ingame(self, title: str, sub: str = "", kind: str = "ok", secs: float = 2.6) -> None:
+        """Aviso por cima do jogo (dá para desligar nos ajustes). Nunca atrapalha o salvar."""
+        if self._get("ingame", True):
+            try:
+                ingame.show(title, sub, kind, secs)
+            except Exception:  # noqa: BLE001
+                log.debug("aviso no jogo", exc_info=True)
+
     def save(self) -> None:
         if not self.running or self.saving:
             return
         self.saving = True
         self.notify_changed()
         t_end = time.time()            # o momento do atalho, não o de quando a thread começar
+        self.ingame("Salvando clipe…", f"Últimos {fmt_secs(self.secs)}", "busy", secs=60)
         threading.Thread(target=self._save, args=(t_end,), name="clips-save", daemon=True).start()
 
     def _save(self, t_end: float) -> None:
@@ -324,11 +334,13 @@ class Clips(Module):
             log.info("clipe salvo: %s (%.1f s)", out.name, dur)
             if self._get("beep", True):
                 winsound.MessageBeep(winsound.MB_OK)
+            self.ingame("Clipe salvo", " · ".join(x for x in (fmt_secs(round(dur)), game) if x))
             notify.show(f"Clipe salvo: {dur:.0f} s\n{out.name}")
         except Exception as e:  # noqa: BLE001
             self.save_error = f"Não salvou: {e}"
             log.exception("clipe não salvou")
             winsound.MessageBeep(winsound.MB_ICONHAND)
+            self.ingame("Não salvou", str(e), "error", secs=4)
             notify.show(self.save_error)
         finally:
             for f in ("mix.wav", "game.wav", "discord.wav", "other.wav", "mic.wav"):
@@ -409,6 +421,10 @@ class Clips(Module):
             {"key": "auto_volume", "label": "Volume automático (som baixo sobe)", "type": "bool",
              "value": bool(self._get("auto_volume", True))},
             {"key": "beep", "label": "Bipe ao salvar", "type": "bool", "value": bool(self._get("beep", True))},
+            {"key": "ingame", "label": "Aviso na tela do jogo ao salvar", "type": "bool",
+             "value": bool(self._get("ingame", True)),
+             "note": "Um aviso rápido no topo da tela. Não aparece nos clipes. Na tela cheia exclusiva antiga não aparece "
+                     "(o bipe confirma)."},
             {"key": "save_now", "label": "Salvar agora", "type": "button"},
             {"key": "open_folder", "label": "Abrir pasta dos clipes", "type": "button"},
         ]
@@ -485,7 +501,7 @@ class Clips(Module):
             self.config.save()
             if self.running:                       # troca na hora; o replay já gravado continua valendo
                 self._start_video(keep_old=True)
-        elif key in ("with_mic", "beep", "auto_volume"):
+        elif key in ("with_mic", "beep", "auto_volume", "ingame"):
             self.cfg[key] = bool(value)
             if key == "with_mic" and self.running:
                 self._send_mic()

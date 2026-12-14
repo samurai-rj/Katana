@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP = Path(tempfile.mkdtemp(prefix="katana-test-"))
@@ -244,6 +245,9 @@ def driver(app: kapp.App) -> None:
         hotkeys.simulate(cl._hid)
         check("atalho salva um MP4", wait(lambda: list(kpaths.CLIPS.glob("Clipe *.mp4")), 12),
               f"{[p.name for p in kpaths.CLIPS.glob('*')] if kpaths.CLIPS.exists() else '-'} erro={cl.save_error}")
+        from katana.modules.clips import ingame
+        check("aviso no jogo: 'Clipe salvo' com a duração", wait(lambda: ingame.last.get("title") == "Clipe salvo", 6)
+              and ingame.last.get("sub", "").endswith(" s"), ingame.last)
         cut = wait(lambda: js(app, "window.__lastCut === true"), 8)
         check("salvar clipe: aviso com o corte de katana", cut, js(app, "document.querySelector('#toast').textContent"))
         mp4s = list(kpaths.CLIPS.glob("Clipe *.mp4"))
@@ -315,8 +319,21 @@ def driver(app: kapp.App) -> None:
             js(app, "katanaVisible(true)")
             check("a marca 'Novo' some depois que a janela é escondida de novo",
                   wait(lambda: js(app, f"(el => !!el && !el.classList.contains('new'))({sel})"), 3))
-            extra.unlink()
+            check("o clipe novo está tocando no destaque (segura o arquivo)",
+                  wait(lambda: js(app, f"(document.querySelector('#hero-media video.pv')?.getAttribute('src') || '').includes({json.dumps(quote(extra.name))})"), 4))
+            js(app, "pvFree()")                 # o que a tela faz antes de apagar/renomear
+            freed = False
+            for _ in range(30):
+                try:
+                    extra.unlink()
+                    freed = True
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+            check("antes de apagar, a prévia solta o arquivo (o Windows deixa apagar)", freed)
             js(app, "loadLibrary()")
+            check("depois, o destaque volta a tocar o mais novo",
+                  wait(lambda: js(app, "!!document.querySelector('#hero-media video.pv')?.getAttribute('src')"), 4))
             info = js_call(app, "window.pywebview.api.share_info()")
             check("links: vem ligado, sem endereço de servidor na tela e nada é enviado sem clicar",
                   isinstance(info, dict) and info["on"] and "server" not in info and "links" not in info

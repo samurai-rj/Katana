@@ -43,6 +43,13 @@ def free_bytes(p: Path) -> int:
         return 1 << 62
 
 
+def _say(mod, *a, **k) -> None:
+    """Aviso na tela do jogo (se o módulo tiver: nos testes ele é falso)."""
+    fn = getattr(mod, "ingame", None)
+    if fn:
+        fn(*a, **k)
+
+
 class LongRec:
     def __init__(self, mod) -> None:
         self.mod = mod
@@ -78,10 +85,12 @@ class LongRec:
             if self.active or self.saving:
                 return
             if not m.running or not m.video.alive:
+                _say(m, "Gravação longa não começou", "Ligue os Clipes primeiro", "error", secs=4)
                 notify.show("Gravação longa: ligue os Clipes primeiro (a gravação usa a mesma captura).")
                 return
             free = free_bytes(paths.CLIPBUF.parent)
             if free < MIN_FREE * 2:
+                _say(m, "Gravação longa não começou", f"Pouco espaço no disco ({free / 1024 ** 3:.1f} GB)", "error", secs=4)
                 notify.show(f"Gravação longa: pouco espaço livre no disco ({free / 1024 ** 3:.1f} GB).")
                 return
             shutil.rmtree(self.folder, ignore_errors=True)
@@ -103,6 +112,10 @@ class LongRec:
         log.info("gravação longa começou")
         if m._get("beep", True):
             winsound.MessageBeep(winsound.MB_OK)
+        from ...core.hotkeys import label
+        hk = getattr(m, "rec_combo", "")
+        _say(m, "Gravando", f"{label(hk)} de novo para terminar" if hk else "Aperte o atalho de novo para terminar",
+             "rec", secs=3.5)
         notify.show("Gravação longa começou. Aperte o atalho de novo para terminar.")
         m.notify_changed()
 
@@ -114,6 +127,7 @@ class LongRec:
             self.saving = True
         t_end = time.time()
         self.mod.notify_changed()
+        _say(self.mod, "Salvando gravação…", why[:1].upper() + why[1:] if why else "", "busy", secs=900)
         threading.Thread(target=self._finish, args=(t_end, why), name="clips-longrec-save", daemon=True).start()
 
     # ------------------------------------------------------------ pedaços de som
@@ -226,12 +240,15 @@ class LongRec:
             if m._get("beep", True):
                 winsound.MessageBeep(winsound.MB_OK)
             mins = int(total // 60)
+            from . import fmt_secs
+            _say(m, "Gravação salva", " · ".join(x for x in (fmt_secs(round(total)), meta.get("game", "")) if x))
             notify.show((f"Gravação longa terminou ({why}). " if why else "") +
                         f"Salva: {mins} min {int(total % 60)} s\n{saved[-1]}")
         except Exception as e:  # noqa: BLE001
             self.error = f"A gravação longa não salvou: {e}"
             log.exception("gravação longa não salvou")
             winsound.MessageBeep(winsound.MB_ICONHAND)
+            _say(m, "A gravação não salvou", str(e), "error", secs=4)
             notify.show(self.error)
         finally:
             m.video.hold_end()

@@ -1154,6 +1154,13 @@ $("#lib-grid").addEventListener("mouseout", (e) => {
   if (!PV.hoverEl || (e.relatedTarget && PV.hoverEl.contains(e.relatedTarget))) return;
   if (e.target.closest(".thumb") === PV.hoverEl) pvHoverEnd();
 });
+// antes de apagar/renomear: as prévias soltam os arquivos (o vídeo tocando segura o arquivo e o Windows não deixa).
+// O próximo loadLibrary() redesenha o destaque e a prévia dele volta.
+function pvFree() {
+  pvHoverEnd();
+  $$("video.pv").forEach(pvKill);
+  HERO.key = "";
+}
 // o Python avisa quando a janela some (bandeja/minimizada) ou volta
 window.katanaVisible = (on) => {
   PV.visible = !!on;
@@ -1283,6 +1290,7 @@ $("#sel-delete").addEventListener("click", async () => {
   const btn = $("#sel-delete");
   btn.disabled = true;
   try {
+    pvFree();
     const r = await api().clips_delete(pick.map((c) => c.name));
     if (playing && pick.some((c) => c.name === playing.name)) closePlayer();
     endPick();
@@ -1663,6 +1671,7 @@ async function clipAct(c, act, btn) {
     [{ label: "Cancelar", value: "" }, { label: "Apagar", value: "del", cls: "danger-solid" }]) !== "del") return;
   if (btn) btn.disabled = true;
   try {
+    if (act === "delete") pvFree();
     await api().clip_action(c.name, act, arg);
     if (act === "delete") { closePlayer(); toast("Clipe enviado para a Lixeira" + (c.link ? " · link apagado" : "")); }
     if (act !== "reveal") await loadLibrary();
@@ -1687,6 +1696,7 @@ $("#player-name").addEventListener("change", async (e) => {
   v.removeAttribute("src"); v.load();
   let nn = null;
   try {
+    pvFree();
     nn = await api().clip_action(c.name, "rename", t);
     toast("Nome trocado");
   } catch (err) {
@@ -1753,6 +1763,7 @@ $("#ed-export").addEventListener("click", async () => {
     [{ label: "Manter o original", value: "keep" }, { label: "Apagar o original", value: "delete", cls: "danger-solid" }]);
   if (what !== "delete") return toast("Clipe editado salvo. O original continua na biblioteca");
   try {
+    pvFree();
     await api().clip_action(orig.name, "delete");
     toast("Original enviado para a Lixeira (dá para recuperar de lá)");
   } catch (e) {
