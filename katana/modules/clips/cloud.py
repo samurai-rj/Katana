@@ -168,7 +168,8 @@ def share_clip(config: Config, name: str) -> dict:
             "dur": meta.get("dur", 0), "days": days}, {"X-Katana-Install": s["install"]})
         # anota antes de enviar: se cair no meio, dá para apagar depois
         rec = {"id": made["id"], "url": made["url"], "title": p.stem, "expires": made["expires"], "created": time.time(),
-               "size": len(data), "delete_token": made["delete_token"], "server": srv, "key": key, "done": False}
+               "size": len(data), "delete_token": made["delete_token"], "server": srv, "key": key, "done": False,
+               "ino": p.stat().st_ino, "file": p.name}
         s["links"].append(rec)
         config.flush()
         try:
@@ -220,9 +221,12 @@ def delete_link(config: Config, lid: str) -> None:
 
 # ---------------------------------------------------------------- clipe apagado = link apagado
 # Igual ao Medal: o link vive enquanto o clipe existe no PC. Apagou pelo Katana -> o link sai na hora.
-# Apagou pelo Explorer (ou tirou da pasta) -> sai quando o Katana notar que o arquivo sumiu há 2 min
-# (a folga evita apagar o link de um clipe que só está sendo movido/salvo de novo).
-MISSING_GRACE = 120.0
+# Apagou pelo Explorer (ou tirou da pasta) -> sai quando o Katana notar que o arquivo sumiu há 10 min.
+# Ficar sem internet ou desligar o PC NUNCA apaga link: só a falta do arquivo apaga. E na dúvida, o link fica:
+# - o clipe é reconhecido por 3 jeitos (número do arquivo no disco, nome, tamanho+data): renomear, mudar a data
+#   ou o tamanho (programa de sincronizar) não fazem o link sumir; só some se NENHUM bater;
+# - pasta de clipes sumida (disco desligado) ou sem nenhum clipe: não mexe em nada.
+MISSING_GRACE = 600.0
 _sweep_lock = threading.Lock()
 
 
@@ -265,18 +269,34 @@ def sweep(config: Config) -> None:
         recs = _alive_recs(s)
         if not recs or not paths.CLIPS.is_dir():     # pasta fora do lugar (disco desligado?): não mexe em nada
             return
-        present = set()
+        keys, inos, names = {}, {}, {}
         for p in paths.CLIPS.iterdir():
             if p.suffix.lower() == ".mp4" and not p.name.startswith("~"):
                 try:
-                    present.add(clip_key(p))
+                    st = p.stat()
                 except OSError:
-                    pass
+                    continue
+                keys[f"{st.st_size}:{st.st_mtime_ns}"] = p
+                if st.st_ino:
+                    inos[st.st_ino] = p
+                names[p.name.lower()] = p
+        if not keys:                                 # nenhum clipe na pasta: estranho demais para apagar algo
+            return
         now, drop, changed = time.time(), [], False
         for x in recs:
-            if x.get("key") in present:
+            p = keys.get(x.get("key")) or (inos.get(x["ino"]) if x.get("ino") else None) or \
+                names.get(str(x.get("file") or "").lower())
+            if p is not None:
                 if x.pop("missing_since", None) is not None or x.pop("gone", None) is not None:
                     changed = True               # voltou (da Lixeira, por exemplo): o link fica
+                try:                             # guarda o jeito atual de reconhecer (links antigos não tinham)
+                    st = p.stat()
+                    cur = {"key": f"{st.st_size}:{st.st_mtime_ns}", "ino": st.st_ino, "file": p.name}
+                except OSError:
+                    continue
+                if any(x.get(k) != v for k, v in cur.items()):
+                    x.update(cur)
+                    changed = True
                 continue
             if x.get("gone") or now - x.setdefault("missing_since", now) >= MISSING_GRACE:
                 drop.append(x["id"])
