@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TMP = Path(tempfile.mkdtemp(prefix="katana-mem-"))
 os.environ.update(KATANA_DATA=str(TMP / "data"), KATANA_STARTUP_DIR=str(TMP / "startup"),
                   KATANA_INSTANCE="-mem", KATANA_NULL_OUT="1", KATANA_REPLAY_FAKE="1",
-                  KATANA_REPLAYS=str(TMP / "replays"))
+                  KATANA_REPLAYS=str(TMP / "replays"), KATANA_CLIPS=str(TMP / "clips"),
+                  KATANA_CLIPBUF=str(TMP / "clipbuf"))
 sys.path.insert(0, str(ROOT))
 import psutil  # noqa: E402
 
