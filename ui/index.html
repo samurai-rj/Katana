@@ -60,23 +60,31 @@
   <main>
     <!-- CLIPES (tela inicial) -->
     <section class="page on gal" id="page-library">
-      <aside class="gal-side">
-        <div class="gal-h">Galeria</div>
-        <nav class="gal-nav" id="gal-nav"></nav>
-        <div class="gal-sec" id="gal-games-h" hidden>Jogos</div>
-        <nav class="gal-nav" id="gal-games"></nav>
-        <span class="sp"></span>
-        <div class="gal-disk">
-          <div class="gal-sec">Armazenamento</div>
-          <div class="gal-bar"><i id="disk-bar"></i></div>
-          <small id="lib-sum">Seus clipes ficam só neste PC.</small>
-          <button class="btn small wide" id="lib-folder">Abrir pasta dos clipes</button>
-        </div>
-      </aside>
       <div class="gal-main">
+        <!-- destaque: o clipe mais novo, grande -->
+        <div id="lib-hero" class="hero" hidden>
+          <div id="hero-media" class="hero-media"></div>
+          <div class="hero-ov">
+            <small class="hero-kicker"><span id="hero-kind">Último clipe</span> · <span id="hero-when"></span></small>
+            <h2 id="hero-title"></h2>
+            <div class="hero-meta" id="hero-meta"></div>
+            <div class="hero-btns">
+              <button class="btn hero-main" id="hero-play" type="button">▶ Assistir</button>
+              <button class="btn hero-sec" id="hero-share" type="button"></button>
+              <button class="btn hero-sec" id="hero-edit" type="button">✂ Editar</button>
+            </div>
+          </div>
+        </div>
+        <div id="lib-empty" class="hero hero-empty" hidden>
+          <div class="hero-ov">
+            <small class="hero-kicker">Bem-vindo ao Katana</small>
+            <h2>Nenhum clipe ainda</h2>
+            <p id="lib-empty-how">Ligue a gravação e aperte o atalho durante o jogo. O clipe aparece aqui.</p>
+            <div class="hero-btns"><button class="btn hero-main" id="lib-empty-on" type="button" hidden>● Ligar a gravação</button></div>
+          </div>
+        </div>
         <div class="gal-tools">
-          <b id="gal-title">Tudo</b>
-          <span id="gal-count"></span>
+          <div id="gal-chips" class="gchips"></div>
           <span class="sp"></span>
           <div id="sel-bar" class="sel-bar" hidden>
             <b id="sel-count"></b>
@@ -93,11 +101,11 @@
         </div>
         <div id="lib-grid" class="lib-days"></div>
         <div id="lib-none" class="lib-none" hidden>Nada por aqui com esse filtro.</div>
-        <div id="lib-empty" class="lib-empty" hidden>
-          <i data-icon="clips"></i>
-          <b>Nenhum clipe ainda</b>
-          <span id="lib-empty-how">Ligue a gravação em <b>Ferramentas → Clipes</b> e aperte o atalho durante o jogo. O clipe aparece aqui.</span>
-        </div>
+        <footer id="lib-foot" class="lib-foot" hidden>
+          <div class="gal-bar"><i id="disk-bar"></i></div>
+          <small id="lib-sum">Seus clipes ficam só neste PC.</small>
+          <button class="btn small" id="lib-folder">Abrir pasta dos clipes</button>
+        </footer>
       </div>
     </section>
 

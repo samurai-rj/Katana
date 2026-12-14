@@ -269,6 +269,12 @@ def driver(app: kapp.App) -> None:
             js(app, "document.querySelector('#lib-grid .clip').click()")
             opened = wait(lambda: js(app, "!document.querySelector('#player').hidden && document.querySelector('#player-title').textContent"), 4)
             check("clipe novo aparece em Clipes e abre ao clicar", card and opened and opened.startswith("Clipe"), opened)
+            hero = wait(lambda: js(app, "document.querySelector('#hero-title')?.textContent"), 4)
+            check("destaque mostra o clipe mais novo", hero and hero == js(app, "Arena.hero(LIB.list).title"), hero)
+            chips = js(app, "[...document.querySelectorAll('#gal-chips .gchip')].map(c => c.querySelector('.t').textContent).join('|')")
+            check("filtros viram chips (começa em Tudo)", chips and chips.startswith("Tudo"), chips)
+            check("lateral da galeria saiu; armazenamento no rodapé",
+                  js(app, "!document.querySelector('.gal-side') && !!document.querySelector('#lib-foot #lib-folder')"))
             # ver e editar na mesma tela: faixas no painel, régua de tempo, "Salvar" só depois de editar
             ntr = wait(lambda: js(app, "document.querySelectorAll('#ed-tracks .ed-track').length"), 4)
             check("clipe aberto já é o editor: faixas de som, régua e 'Salvar' escondido sem edição",

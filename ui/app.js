@@ -942,7 +942,8 @@ function inView(c, v = LIB.view) {
 
 function navBtn(label, count, ico, on, onClick) {
   const b = document.createElement("button");
-  b.className = "gal-item" + (on ? " on" : "");
+  b.type = "button";
+  b.className = "gchip" + (on ? " on" : "");
   b.innerHTML = `<i></i><span class="t"></span><span class="n"></span>`;
   if (ico.startsWith("data:")) { const im = document.createElement("img"); im.src = ico; im.alt = ""; $("i", b).append(im); }
   else $("i", b).innerHTML = ico;
@@ -952,9 +953,22 @@ function navBtn(label, count, ico, on, onClick) {
   return b;
 }
 
-function renderSide() {
-  const nav = $("#gal-nav"), gnav = $("#gal-games");
-  nav.innerHTML = gnav.innerHTML = "";
+// chips que não cabem: some em degradê no fim (e rolam com a roda do mouse)
+function chipsFade() {
+  const n = $("#gal-chips");
+  n.classList.toggle("more", n.scrollWidth - n.scrollLeft - n.clientWidth > 4);
+}
+$("#gal-chips").addEventListener("scroll", chipsFade);
+$("#gal-chips").addEventListener("wheel", (e) => {
+  const n = e.currentTarget;
+  if (n.scrollWidth > n.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { n.scrollLeft += e.deltaY; e.preventDefault(); }
+}, { passive: false });
+window.addEventListener("resize", chipsFade);
+
+// filtros em chips (tipo e jogo) + o rodapé com o espaço em disco
+function renderChips() {
+  const nav = $("#gal-chips");
+  nav.innerHTML = "";
   for (const [k, label] of KINDS) {
     const n = LIB.list.filter((c) => inView(c, { type: "kind", v: k })).length;
     if (k === "link" && !(SHARE.on && n)) continue;
@@ -965,10 +979,11 @@ function renderSide() {
   const games = new Map();
   for (const c of LIB.list) if (c.game) games.set(c.game, (games.get(c.game) || 0) + 1);
   const gs = [...games.entries()].sort((a, b) => b[1] - a[1]);
-  $("#gal-games-h").hidden = !gs.length;
+  if (gs.length) nav.append(Object.assign(document.createElement("span"), { className: "gsep" }));
   for (const [g, n] of gs)
-    gnav.append(navBtn(g, n, GAMEICON[g] || GICO.game, LIB.view.type === "game" && LIB.view.v === g,
+    nav.append(navBtn(g, n, GAMEICON[g] || GICO.game, LIB.view.type === "game" && LIB.view.v === g,
       () => { LIB.view = { type: "game", v: g }; renderLibrary(); }));
+  chipsFade();
   const total = LIB.list.reduce((a, c) => a + c.size, 0);
   const d = LIB.disk;
   $("#disk-bar").style.width = d && d.total ? Math.min(100, ((d.total - d.free) / d.total) * 100) + "%" : "0%";
@@ -979,12 +994,61 @@ function renderSide() {
     : "Seus clipes ficam só neste PC. Nada é enviado para a internet.";
 }
 
+// destaque: o clipe mais novo da biblioteca, grande, com as ações principais
+const HERO = { c: null, key: "" };
+function thumbOf(c) {
+  const key = c.name + "|" + c.size + "|" + c.mtime;
+  if (LIB.thumbs.has(key)) return Promise.resolve(LIB.thumbs.get(key));
+  return api().clip_thumb(c.name).then((u) => { LIB.thumbs.set(key, u); return u; });
+}
+function renderHero() {
+  const c = Arena.hero(LIB.list);
+  $("#lib-hero").hidden = !c;
+  HERO.c = c;
+  if (!c) { HERO.key = ""; return; }
+  const key = c.name + "|" + c.size + "|" + c.mtime + "|" + (c.link || "") + "|" + SHARE.on;
+  if (key === HERO.key) return;
+  const sameClip = HERO.key.startsWith(c.name + "|" + c.size + "|" + c.mtime + "|");
+  HERO.key = key;
+  $("#hero-kind").textContent = c.kind === "rec" ? "Última gravação" : c.kind === "edit" ? "Último editado" : "Último clipe";
+  $("#hero-when").textContent = fmtAgo(c.mtime);
+  $("#hero-title").textContent = c.title;
+  $("#hero-title").title = c.title;
+  const meta = $("#hero-meta");
+  meta.innerHTML = "";
+  for (const t of [c.game, fmtDur(c.dur), quality(c), fmtSize(c.size)].filter(Boolean)) {
+    const s = document.createElement("span");
+    s.textContent = t;
+    meta.append(s);
+  }
+  const sh = $("#hero-share");
+  sh.innerHTML = SHARE.on ? GICO.link + `<span>${c.link ? "Copiar link" : "Compartilhar link"}</span>`
+    : GICO.discord + "<span>Copiar para o Discord</span>";
+  sh.classList.toggle("has", SHARE.on && !!c.link);
+  if (sameClip) return;
+  const media = $("#hero-media");
+  media.style.backgroundImage = "";
+  thumbOf(c).then((u) => { if (HERO.c === c) { media.style.backgroundImage = `url("${u}")`; heroAccent(u); } }).catch(() => {});
+  heroMedia(c);
+}
+function heroAccent() {}                  // cor por jogo: Tarefa 5
+function heroMedia() {}                   // vídeo do destaque: Tarefa 4
+$("#hero-play").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
+$("#hero-edit").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
+$("#hero-share").addEventListener("click", (e) => {
+  if (!HERO.c) return;
+  if (SHARE.on) shareClip(HERO.c, e.currentTarget); else copyForDiscord(HERO.c, e.currentTarget);
+});
+$("#lib-hero").addEventListener("dblclick", (e) => { if (HERO.c && !e.target.closest("button")) openPlayer(HERO.c); });
+$("#lib-empty-on").addEventListener("click", () => $("#rec-on").click());
+
 function renderLibrary() {
   const grid = $("#lib-grid");
   grid.innerHTML = "";
   if (LIB.view.type === "game" && !LIB.list.some((c) => c.game === LIB.view.v)) LIB.view = { type: "kind", v: "all" };
   if (LIB.view.v === "link" && !(SHARE.on && LIB.list.some((c) => c.link))) LIB.view = { type: "kind", v: "all" };
-  renderSide();
+  renderChips();
+  renderHero();
   const q = fold(LIB.q.trim());
   const by = { new: (a, b) => b.mtime - a.mtime, old: (a, b) => a.mtime - b.mtime, big: (a, b) => b.size - a.size,
     long: (a, b) => b.dur - a.dur }[LIB.sort] || ((a, b) => b.mtime - a.mtime);
@@ -993,8 +1057,6 @@ function renderLibrary() {
     .filter((c) => !q || fold(c.title).includes(q) || fold(c.game || "").includes(q))
     .sort(by);
   LIB.shown = shown;                       // a ordem da tela: anterior/próximo no clipe aberto
-  $("#gal-title").textContent = LIB.view.type === "game" ? LIB.view.v : (KINDS.find((k) => k[0] === LIB.view.v) || KINDS[0])[1];
-  $("#gal-count").textContent = `${shown.length} ${shown.length === 1 ? "item" : "itens"}`;
   const byDay = LIB.sort === "new" || LIB.sort === "old";
   let day = null, box = null, head = null, dayGames = null;
   const closeDay = () => { if (head && dayGames.size) $("span", head).textContent = andList([...dayGames]); };
@@ -1022,6 +1084,7 @@ function renderLibrary() {
   $("#lib-empty").hidden = LIB.list.length > 0;
   $("#lib-none").hidden = !LIB.list.length || shown.length > 0;
   $(".gal-tools").hidden = !LIB.list.length;
+  $("#lib-foot").hidden = !LIB.list.length;
   paintSel();
 }
 
@@ -1742,6 +1805,7 @@ function renderRec(st) {
   $("#now-sub").textContent = "Clipes";
   $("#rec-meter").hidden = true;                    // desligado ou com erro: sem barra do replay
   $("#rec-fill").style.width = "0%";
+  $("#lib-empty-on").hidden = !(m && m.ready && !m.running);
   NOW.on = false;
   if (!m || !m.ready) { pill.className = "now off"; text.textContent = "Clipes não disponível"; return paintNow(); }
   const f = (k) => (m.settings || []).find((x) => x.key === k);
