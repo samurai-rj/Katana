@@ -250,13 +250,14 @@ class App:
         (ui_visible.set if visible else ui_visible.clear)()
         self.window = webview.create_window(
             APP_NAME, url=str(paths.UI / "index.html"), js_api=Api(self),
-            width=980, height=660, min_size=(800, 560), hidden=not visible,
+            width=1280, height=800, min_size=(800, 560), hidden=not visible, maximized=True,
             background_color="#0e0f11", text_select=False,
         )
         self.window.events.closing += self._on_closing
         self.window.events.loaded += self._on_loaded
         self.window.events.minimized += lambda: self._tell_visible(False)
         self.window.events.restored += lambda: self._tell_visible(self.visible)
+        self.window.events.maximized += lambda: self._tell_visible(self.visible)
         self.registry.on_change(self._changed)
         self._hint_shown = not appcfg["first_run"]
         appcfg["first_run"] = False
@@ -372,7 +373,7 @@ class App:
         try:
             webmem.set_idle(self.window, False)
             self.window.show()
-            self.window.restore()
+            self.window.maximize()     # sempre abre em tela cheia (maximizada), também vindo da bandeja ou minimizada
             self.visible = True
             ui_visible.set()
             self.push()

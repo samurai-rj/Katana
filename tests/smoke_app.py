@@ -510,6 +510,8 @@ def driver(app: kapp.App) -> None:
         # botão X esconde em vez de fechar
         h = wait(hwnd_katana)
         check("janela visível", h and win32gui.IsWindowVisible(h))
+        check("janela abre maximizada (tela cheia)", h and win32gui.GetWindowPlacement(h)[1] == win32con.SW_SHOWMAXIMIZED,
+              h and win32gui.GetWindowPlacement(h))
         win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
         check("X esconde a janela", wait(lambda: not win32gui.IsWindowVisible(h), 4))
         check("app continua rodando", not app.quitting and demo.running)
@@ -519,6 +521,13 @@ def driver(app: kapp.App) -> None:
         r = subprocess.run([sys.executable, "-m", "katana"], cwd=ROOT, env=env, timeout=30)
         check("segunda instância sai sozinha", r.returncode == 0, f"código {r.returncode}")
         check("primeira janela reaparece", wait(lambda: win32gui.IsWindowVisible(h), 5))
+        check("volta da bandeja maximizada",
+              wait(lambda: win32gui.GetWindowPlacement(h)[1] == win32con.SW_SHOWMAXIMIZED, 3), win32gui.GetWindowPlacement(h))
+        win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+        time.sleep(0.5)
+        app.show()
+        check("minimizada e aberta de novo: maximizada",
+              wait(lambda: win32gui.GetWindowPlacement(h)[1] == win32con.SW_SHOWMAXIMIZED, 3), win32gui.GetWindowPlacement(h))
 
         # config salva
         app.config.flush()
