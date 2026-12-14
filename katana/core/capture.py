@@ -6,6 +6,9 @@
 - Janela: `gfxcapture` (Windows Graphics Capture) pelo HWND. O vídeo sai SEMPRE do tamanho do monitor onde a
   janela está (com faixas pretas se a proporção for outra): assim trocar entre a janela e a tela não muda a
   resolução, e o clipe não é cortado na troca.
+- Imagem parada ("freeze"): o Windows só entrega quadro da janela quando ela muda, e nenhum com ela minimizada
+  (jogo em tela cheia no Alt+Tab). Aí a gravação segue com a última imagem do jogo repetida (`movie` + `loop`,
+  ~2% de um núcleo), em vez de mostrar a área de trabalho: o jogo continua sendo o vídeo, e o som não para.
 
 Os monitores são guardados pelo nome do Windows (\\\\.\\DISPLAY2), que não muda quando a ordem muda.
 """
@@ -42,6 +45,7 @@ class Window:
     exe: str
     title: str
     area: int
+    minimized: bool = False
 
 
 # ---------------------------------------------------------------- APIs com os tipos certos (64 bits)
@@ -58,6 +62,7 @@ def _user32():
     u.EnumWindows.argtypes = [H, wintypes.LPARAM]
     u.IsWindowVisible.argtypes = [H]
     u.IsIconic.argtypes = [H]
+    u.GetForegroundWindow.restype = H
     u.IsWindow.argtypes = [H]
     u.GetWindow.argtypes, u.GetWindow.restype = [H, wintypes.UINT], H
     u.GetWindowTextLengthW.argtypes = [H]
@@ -178,12 +183,22 @@ _SKIP_EXE = {"explorer.exe", "textinputhost.exe", "shellexperiencehost.exe", "se
              "katana.exe"}
 
 
+_names: dict[int, str] = {}
+
+
 def _exe_of(pid: int) -> str:
+    """Nome do .exe do processo (guardado: a lista de janelas é conferida a cada segundo)."""
+    if pid in _names:
+        return _names[pid]
     try:
         import psutil
-        return psutil.Process(pid).name()
+        name = psutil.Process(pid).name()
     except Exception:  # noqa: BLE001
-        return ""
+        name = ""
+    if len(_names) > 400:
+        _names.clear()
+    _names[pid] = name
+    return name
 
 
 def windows(include_minimized: bool = True) -> list[Window]:
@@ -191,7 +206,6 @@ def windows(include_minimized: bool = True) -> list[Window]:
     u = _user32()
     me = os.getpid()
     out: list[Window] = []
-    names: dict[int, str] = {}
     P = ctypes.WINFUNCTYPE(wintypes.BOOL, H, wintypes.LPARAM)
 
     def cb(hwnd, _l):
@@ -212,9 +226,7 @@ def windows(include_minimized: bool = True) -> list[Window]:
             u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             if pid.value == me:
                 return True
-            if pid.value not in names:
-                names[pid.value] = _exe_of(pid.value)
-            exe = names[pid.value]
+            exe = _exe_of(pid.value)
             if not exe or exe.lower() in _SKIP_EXE:
                 return True
             r = wintypes.RECT()
@@ -222,7 +234,7 @@ def windows(include_minimized: bool = True) -> list[Window]:
             area = max(0, r.right - r.left) * max(0, r.bottom - r.top)
             if area < 200 * 150 and not u.IsIconic(hwnd):                     # janelinhas escondidas
                 return True
-            out.append(Window(int(hwnd), pid.value, exe, buf.value, area))
+            out.append(Window(int(hwnd), pid.value, exe, buf.value, area, bool(u.IsIconic(hwnd))))
         except Exception:  # noqa: BLE001
             pass
         return True
@@ -232,12 +244,20 @@ def windows(include_minimized: bool = True) -> list[Window]:
 
 
 def find_window(exe: str) -> Window | None:
-    """A janela principal (a maior, não minimizada) do programa exe. None se não estiver aberta ou minimizada."""
+    """A janela principal do programa exe: a maior aberta; se todas estiverem minimizadas, uma delas
+    (minimized=True). None se o programa não tiver janela."""
     if not exe:
         return None
     low = exe.lower()
-    got = [w for w in windows(include_minimized=False) if w.exe.lower() == low]
-    return max(got, key=lambda w: w.area) if got else None
+    got = [w for w in windows() if w.exe.lower() == low]
+    shown = [w for w in got if not w.minimized]
+    if shown:
+        return max(shown, key=lambda w: w.area)
+    return got[0] if got else None
+
+
+def foreground(hwnd: int) -> bool:
+    return int(_user32().GetForegroundWindow() or 0) == int(hwnd)
 
 
 def window_monitor(hwnd: int, mons: list[Monitor]) -> Monitor | None:
@@ -253,10 +273,16 @@ def alive(hwnd: int) -> bool:
 # ---------------------------------------------------------------- a fonte do FFmpeg
 @dataclass
 class Target:
-    kind: str              # "monitor" | "window"
+    kind: str              # "monitor" | "window" | "freeze" (última imagem da janela, repetida)
     label: str             # para mostrar ("Monitor 1", "GTA V")
     src: str               # filtro lavfi (sem o carimbo de horário)
     key: str               # identifica a escolha: trocar de key = recomeçar a gravação
+    hwnd: int = 0
+    minimized: bool = False
+    w: int = 0             # tamanho do vídeo
+    h: int = 0
+    why: str = ""          # freeze: "min" (minimizada) | "stall" (parou de mandar quadros)
+    fg: bool = False       # freeze por "stall": a janela estava em primeiro plano quando congelou
 
     def __eq__(self, o):
         return isinstance(o, Target) and o.key == self.key
@@ -273,9 +299,29 @@ def window_source(w: Window, m: Monitor, fps: int) -> str:
             f":width={m.w}:height={m.h}:resize_mode=scale_aspect:scale_mode=bicubic")
 
 
+FREEZE_FPS = 30
+STILL = "still.png"        # na pasta da gravação (o FFmpeg roda nela: caminho sem "C:", que o lavfi não aceita)
+
+
+def freeze_source(has_still: bool, w: int, h: int) -> str:
+    """Imagem parada no tamanho w x h: a última imagem gravada da janela, ou preto se não houver.
+    Quadros comuns (não da placa): o VideoRing não faz hwdownload neles."""
+    if not has_still:
+        return f"color=c=black:size={w}x{h}:rate={FREEZE_FPS},format=nv12"
+    return (f"movie={STILL},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
+            f"format=nv12,loop=loop=-1:size=1:start=0,setpts=N/{FREEZE_FPS}/TB,realtime")
+
+
+def freeze(t: Target, has_still: bool, why: str) -> Target:
+    """A versão "imagem parada" do alvo de janela t."""
+    return Target("freeze", t.label, freeze_source(has_still, t.w, t.h), f"f:{t.hwnd}:{t.w}x{t.h}", t.hwnd,
+                  t.minimized, t.w, t.h, why, foreground(t.hwnd) if why == "stall" else False)
+
+
 def resolve(mode: str, window_exe: str, game_exe: str, monitor_dev: str, fps: int) -> Target | None:
     """O que gravar agora. mode: "screen" | "game" | "window".
-    Jogo/janela fechados (ou minimizados): grava o monitor escolhido, para o atalho nunca salvar um vazio."""
+    Jogo/janela sem janela aberta: grava o monitor escolhido, para o atalho nunca salvar um vazio.
+    Janela minimizada: devolve a janela com minimized=True (quem chama decide: imagem parada)."""
     mons = monitors()
     mon = pick_monitor(monitor_dev, mons)
     if mon is None:
@@ -285,5 +331,6 @@ def resolve(mode: str, window_exe: str, game_exe: str, monitor_dev: str, fps: in
     if w:
         wm = window_monitor(w.hwnd, mons) or mon
         from .gameinfo import nice_name
-        return Target("window", nice_name(w.exe), window_source(w, wm, fps), f"w:{w.hwnd}:{wm.w}x{wm.h}:{fps}")
+        return Target("window", nice_name(w.exe), window_source(w, wm, fps), f"w:{w.hwnd}:{wm.w}x{wm.h}:{fps}",
+                      w.hwnd, w.minimized, wm.w, wm.h)
     return Target("monitor", f"Monitor {mon.num}", monitor_source(mon, fps), f"m:{mon.device}:{mon.dxgi}:{fps}")

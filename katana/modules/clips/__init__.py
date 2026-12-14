@@ -22,7 +22,9 @@ log = logging.getLogger("katana.clips")
 DEFAULT_HK = "ctrl+alt+f9"       # o Replay de Áudio usa Ctrl+Alt+F10
 DEFAULT_REC_HK = "ctrl+alt+f8"   # gravação longa: aperta para começar, aperta de novo para terminar
 QUALITIES = {"alta": "Alta (arquivo maior)", "media": "Média", "leve": "Leve (arquivo menor)"}
-RETARGET_EVERY = 2.0             # "só o jogo"/"janela": de quanto em quanto tempo confere se o alvo mudou
+RETARGET_EVERY = 1.0             # "só o jogo"/"janela": de quanto em quanto tempo confere se o alvo mudou
+STALL_SECS = 3.0                 # janela sem mandar quadro há tanto tempo: segue com a última imagem dela
+RETRY_SECS = 10.0                # imagem parada por "stall": tenta a janela de novo de tempos em tempos
 
 
 def fmt_secs(s: int) -> str:
@@ -71,6 +73,8 @@ class Clips(Module):
         self.rec = LongRec(self)
         self._rec_hid: int | None = None
         self.target: capture.Target | None = None    # o que está sendo gravado agora
+        self._win_runs: dict[int, set[int]] = {}      # hwnd -> rodadas que gravaram essa janela (para a imagem parada)
+        self._retry_at = 0.0
 
     # ------------------------------------------------------------ config
     def _get(self, key, default):
@@ -149,12 +153,31 @@ class Clips(Module):
         return v.split(":", 1)[1] if v.startswith("window:") else ""
 
     def _want(self) -> capture.Target | None:
+        """O que gravar agora. Jogo/janela minimizado (Alt+Tab em tela cheia) ou que parou de mandar quadros:
+        segue com a ÚLTIMA IMAGEM dele, não com a área de trabalho, até ele voltar."""
         try:
-            return capture.resolve(self.cap_mode, self.cap_window, self.audio.game, str(self._get("monitor", "")),
+            want = capture.resolve(self.cap_mode, self.cap_window, self.audio.game, str(self._get("monitor", "")),
                                    int(self._get("fps", 60)))
         except Exception:  # noqa: BLE001
             log.debug("alvo da captura", exc_info=True)
             return None
+        if want is None or want.kind != "window":
+            return want
+        cur = self.target
+        same = cur is not None and cur.hwnd == want.hwnd
+        if want.minimized:
+            return cur if same and cur.kind == "freeze" and cur.why == "min" else self._freeze(want, "min")
+        if same and cur.kind == "freeze" and cur.why == "stall":
+            back = time.monotonic() >= self._retry_at or (capture.foreground(want.hwnd) and not cur.fg)
+            return want if back else cur
+        if same and cur.kind == "window" and cur.key == want.key and self.video.stale() > STALL_SECS:
+            return self._freeze(want, "stall")
+        return want
+
+    def _freeze(self, t: capture.Target, why: str) -> capture.Target:
+        has = self.video.save_still(self._win_runs.get(t.hwnd, set()))
+        self._retry_at = time.monotonic() + RETRY_SECS
+        return capture.freeze(t, has, why)
 
     def _start_video(self, keep_old: bool = False, target: capture.Target | None = None) -> None:
         with self._vlock:
@@ -164,8 +187,11 @@ class Clips(Module):
             self.video.start(fps=int(self._get("fps", 60)), quality=self._get("quality", "alta"), keep_secs=self.secs + 2,
                              keep_old=keep_old, source=t.src if t else "")
             if t != self.target:
-                log.info("gravando: %s (%s)", t.label if t else "monitor principal", t.src if t else "padrão")
+                what = {"freeze": "imagem parada de ", "window": "janela de "}.get(t.kind, "") if t else ""
+                log.info("gravando: %s%s", what, t.label if t else "monitor principal")
             self.target = t
+            if t is not None and t.kind == "window":
+                self._win_runs.setdefault(t.hwnd, set()).add(self.video.run)
 
     # ------------------------------------------------------------ ligar/desligar
     def start(self) -> None:
@@ -336,7 +362,9 @@ class Clips(Module):
             return f"Salvo às {datetime.fromtimestamp(self.last_at):%H:%M:%S} · {hk} salva de novo", "ok"
         game = self.audio.game.rsplit(".", 1)[0] if self.audio.game else ""
         extra = (f" · som do jogo: {game}" if game else "") + (" · Discord separado" if self.audio.discord else "")
-        where = f" · gravando: {self.target.label}" if self.target and self.cap_mode != "screen" else ""
+        t = self.target
+        where = "" if not t or self.cap_mode == "screen" else \
+            f" · gravando: {t.label} (fora da tela: última imagem)" if t.kind == "freeze" else f" · gravando: {t.label}"
         return f"Gravando · {hk} salva os últimos {fmt_secs(self.secs)}{where}{extra}", "ok"
 
     def live(self) -> dict | None:
@@ -406,9 +434,11 @@ class Clips(Module):
             opts.append({"value": cur, "label": f"Janela: {gameinfo.nice_name(cur.split(':', 1)[1])} (fechada agora)"})
         mon = capture.pick_monitor(str(self._get("monitor", "")), mons)
         note = {"screen": "Grava tudo o que aparece no monitor: jogo, Discord, navegador, notificações.",
-                "game": "Grava só a janela do jogo que o Katana reconhecer. Sem jogo aberto (ou minimizado), grava o "
-                        "monitor. Janelas por cima do jogo não aparecem no clipe.",
-                "window": "Grava só essa janela, mesmo com outras por cima. Fechada ou minimizada, grava o monitor."}
+                "game": "Grava só a janela do jogo que o Katana reconhecer (tela cheia ou sem borda). Janelas por "
+                        "cima dele não aparecem. No Alt+Tab o jogo continua no vídeo (se ele parar de desenhar, fica "
+                        "a última imagem dele) e o som segue. Sem jogo aberto, grava o monitor.",
+                "window": "Grava só essa janela, mesmo com outras por cima. Minimizada, fica a última imagem dela; "
+                          "fechada, grava o monitor."}
         return [
             {"key": "capture", "label": "O que gravar", "type": "select", "value": cur if any(o["value"] == cur for o in opts)
              else "screen", "options": opts, "note": note[self.cap_mode]},

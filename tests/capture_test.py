@@ -107,7 +107,8 @@ try:
     u.ShowWindow(w.hwnd, 6)                                    # SW_MINIMIZE
     time.sleep(0.5)
     tmin = capture.resolve("window", "ffplay.exe", "", dev, 60)
-    check("janela minimizada: volta para o monitor", tmin and tmin.kind == "monitor")
+    check("janela minimizada: continua sendo o alvo (marcada como minimizada)",
+          tmin and tmin.kind == "window" and tmin.minimized)
     u.ShowWindow(w.hwnd, 9)                                    # SW_RESTORE
     time.sleep(0.5)
     check("janela de volta: grava ela de novo", (capture.resolve("window", "ffplay.exe", "", dev, 60) or t).kind == "window")
@@ -129,6 +130,64 @@ try:
     check("o replay junta a parte da janela e a do monitor", {r1, r2} <= runs, f"{len(got)} pedaços, rodadas {sorted(runs)}")
     gaps = [b.t0 - a.t1 for a, b in zip(got, got[1:])]
     check("sem buraco grande na troca (< 1,5 s)", gaps and max(gaps) < 1.5, f"maior {max(gaps):.2f} s" if gaps else "")
+    v.stop()
+
+    # ---- o módulo de verdade (com a vigia): minimizar = última imagem; voltar = janela; parada = última imagem
+    import threading
+    from katana.core.config import Config
+    from katana.modules import clips as C
+    C.STALL_SECS, C.RETRY_SECS = 3.0, 6.0
+    m = C.Clips(Config(), lambda: None)
+    m.cfg.update(capture="window:ffplay.exe", monitor=dev, fps=60, quality="leve", secs=60)
+
+    def until(cond, timeout=12.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.2)
+        return False
+
+    def open_player(rate, title):
+        p = subprocess.Popen([str(ffplay), "-hide_banner", "-loglevel", "error", "-an", "-noborder", "-x", "640", "-y",
+                              "360", "-left", "60", "-top", "60", "-window_title", title, "-f", "lavfi", "-i",
+                              f"testsrc2=size=640x360:rate={rate}"])
+        until(lambda: capture.find_window("ffplay.exe") is not None, 5)
+        return p
+
+    player = open_player(60, TITLE)
+    m._stopping = False
+    m._start_video()
+    threading.Thread(target=m._watchdog, daemon=True).start()
+    kind = lambda: m.target.kind if m.target else "?"
+    check("módulo: grava a janela", kind() == "window" and until(lambda: m.video.segs), m.target and m.target.label)
+    hw = m.target.hwnd
+    until(lambda: len([s for s in m.video.segs if s.run == m.video.run]) >= 2)
+    u.ShowWindow(hw, 6)
+    check("minimizou: segue com a última imagem da janela (não a área de trabalho)",
+          until(lambda: kind() == "freeze" and m.target.why == "min", 6), kind())
+    check("a última imagem foi tirada da janela", (paths.CLIPBUF / "still.png").exists())
+    fr = m.video.run
+    check("a imagem parada grava pedaços do mesmo tamanho",
+          until(lambda: len([s for s in m.video.segs if s.run == fr]) >= 2) and
+          len({m.video.run_size.get(s.run) for s in m.video.segs}) == 1, sorted(set(m.video.run_size.values())))
+    u.ShowWindow(hw, 9)
+    check("voltou da bandeja: grava a janela de novo", until(lambda: kind() == "window", 6), kind())
+    player.kill()
+    player.wait(5)
+    check("fechou: grava o monitor", until(lambda: kind() == "monitor", 6), kind())
+
+    player = open_player(0.2, "katana-teste-parada")              # uma imagem nova a cada 5 s
+    check("janela nova aberta: grava ela", until(lambda: kind() == "window", 6), kind())
+    check("janela parou de mandar quadros: segue com a última imagem", until(lambda: kind() == "freeze" and
+          m.target.why == "stall", 12), kind())
+    check("depois de um tempo tenta a janela de novo", until(lambda: kind() == "window", 10), kind())
+    got = m.video.take(time.time(), 60)
+    check("o replay tem tudo junto, sem corte (mesma resolução)", len({m.video.run_size.get(s.run) for s in got}) == 1
+          and got[-1].t1 - got[0].t0 > 20, f"{got[-1].t1 - got[0].t0:.0f} s, rodadas {sorted({s.run for s in got})}")
+    m._stopping = True
+    with m._vlock:
+        m.video.stop()
 finally:
     if player:
         player.kill()

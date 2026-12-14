@@ -142,7 +142,8 @@ class VideoRing:
                    f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='lt(mod(t,1),0.1)',format=yuv420p")
         else:
             src = f"{source or f'ddagrab=output_idx=0:framerate={fps}:draw_mouse=1'},{STAMP}"
-            if enc != "h264_nvenc":                 # nvenc lê direto da memória da placa; os outros precisam baixar
+            sw = source.startswith(("movie=", "color="))   # imagem parada: quadros comuns, já em nv12
+            if enc != "h264_nvenc" and not sw:      # nvenc lê direto da memória da placa; os outros precisam baixar
                 src += ",hwdownload,format=bgra,format=nv12"
         cmd = [str(paths.FFMPEG), "-hide_banner", "-loglevel", "info", "-nostats",
                "-f", "lavfi", "-i", src,
@@ -157,7 +158,8 @@ class VideoRing:
         self.err_tail.clear()
         self.started_at = time.time()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=NOWIN)
+                                     text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=NOWIN,
+                                     cwd=str(paths.CLIPBUF))
         threading.Thread(target=self._read_err, args=(self.proc, run), name="clips-ffmpeg-err", daemon=True).start()
         threading.Thread(target=self._read_list, args=(self.proc, run, folder), name="clips-ffmpeg-list",
                          daemon=True).start()
@@ -288,6 +290,29 @@ class VideoRing:
     def buffered(self) -> float:
         with self.lock:
             return (self.segs[-1].t1 - self.segs[0].t0) if self.segs else 0.0
+
+    def stale(self) -> float:
+        """Há quantos segundos a rodada atual não fecha um pedaço (janela que parou de mandar quadros)."""
+        with self.lock:
+            last = next((s.t1 for s in reversed(self.segs) if s.run == self.run), None)
+        if last is None:
+            return self.run_secs
+        return time.time() - last if self.alive else 0.0
+
+    def save_still(self, runs: set[int]) -> bool:
+        """Guarda a última imagem do pedaço mais novo das rodadas `runs` em CLIPBUF/still.png."""
+        with self.lock:
+            sg = next((s for s in reversed(self.segs) if s.run in runs), None)
+        out = paths.CLIPBUF / "still.png"
+        out.unlink(missing_ok=True)
+        if sg is None:
+            return False
+        try:
+            subprocess.run([str(paths.FFMPEG), "-hide_banner", "-loglevel", "error", "-y", "-i", str(sg.path),
+                            "-update", "1", str(out)], capture_output=True, timeout=15, creationflags=NOWIN)
+        except Exception:  # noqa: BLE001
+            log.debug("imagem parada", exc_info=True)
+        return out.exists() and out.stat().st_size > 0
 
     def take(self, t_end: float, secs: float, timeout: float = 3.0) -> list[Seg]:
         """Pedaços que cobrem [t_end - secs, t_end]. Espera o pedaço que está sendo gravado fechar."""
