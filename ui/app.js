@@ -853,27 +853,64 @@ const GICO = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
 };
 
-// a assinatura do Katana: só quando um clipe NOVO chega (nunca ao abrir, filtrar ou recarregar a lista)
-function katanaCut(c) {
+// a assinatura do Katana: só quando clipes NOVOS chegam (nunca ao filtrar ou recarregar a lista)
+function katanaCut(list) {
   window.__lastCut = true;
   const t = $("#toast");
   t.classList.remove("cut");
   void t.offsetWidth;                          // reinicia a animação se dois clipes chegarem em seguida
   t.classList.add("cut");
   setTimeout(() => t.classList.remove("cut"), 900);
-  const card = $$("#lib-grid .clip").find((el) => el.dataset.name === c.name);
-  if (card) {
+  const names = new Set(list.map((c) => c.name));
+  for (const card of $$("#lib-grid .clip").filter((el) => names.has(el.dataset.name))) {
     card.classList.add("drop");
     card.addEventListener("animationend", () => card.classList.remove("drop"), { once: true });
   }
 }
 
-// notify: veio de um clipe novo salvo pelo atalho → avisa com "Ver"
+// clipes novos: os salvos depois do último que a pessoa viu (o Python guarda esse horário na config).
+// Salvos jogando, com a janela escondida, entram com "Novo" e o corte quando a janela abre.
+const NEWS = { at: null, set: new Set(), told: new Set() };
+function newsAnnounce() {
+  if (PV.visible !== true || !LIB.loaded) return;
+  const fresh = LIB.list.filter((c) => NEWS.set.has(c.name) && !NEWS.told.has(c.name)).sort((a, b) => b.mtime - a.mtime);
+  if (!fresh.length) return;
+  fresh.forEach((c) => NEWS.told.add(c.name));
+  const top = fresh[0];
+  toast(fresh.length === 1 ? `${top.kind === "rec" ? "Gravação salva" : "Clipe salvo"}: ${top.title}`
+    : `${fresh.length} clipes novos enquanto a janela estava fechada`,
+    { label: "Ver", fn: () => { go("library"); if (fresh.length === 1) openPlayer(top); } });
+  katanaCut(fresh);
+  newsSeen(top.mtime);
+}
+function newsSeen(m) {
+  if (!(m > (NEWS.at || 0))) return;
+  NEWS.at = m;
+  api().clips_seen(m).catch(() => {});
+}
+function newsClear() {                             // a janela escondeu: quem já foi visto deixa de ser "Novo"
+  NEWS.set.clear();
+  $$("#lib-grid .clip.new").forEach((el) => { el.classList.remove("new"); $(".new-tag", el)?.remove(); });
+}
+
+// notify: a lista mudou sozinha (clipe salvo pelo atalho), não por uma ação na tela
 async function loadLibrary(notify = false) {
   try {
-    const before = new Set(LIB.list.map((c) => c.name));
     const r = await api().list_clips();
     const first = !LIB.loaded;
+    if (first) {
+      NEWS.at = await api().clips_seen().catch(() => null);
+      if (NEWS.at == null) {                       // primeira vez: o que já existe não é "novo"
+        NEWS.at = Math.max(0, ...r.clips.map((c) => c.mtime));
+        if (NEWS.at) api().clips_seen(NEWS.at).catch(() => {});
+      }
+    }
+    // clipe que surgiu por ação na tela (editar, renomear) com a janela à vista: só conta como visto
+    const quiet = !notify && !first && PV.visible === true;
+    for (const c of r.clips) {
+      if (c.mtime <= (NEWS.at || 0) || NEWS.set.has(c.name) || NEWS.told.has(c.name)) continue;
+      if (quiet) { NEWS.told.add(c.name); newsSeen(c.mtime); } else NEWS.set.add(c.name);
+    }
     LIB.loaded = true;
     LIB.rev = r.rev;
     LIB.list = r.clips;
@@ -883,14 +920,7 @@ async function loadLibrary(notify = false) {
       const now = LIB.list.find((x) => x.name === playing.name);
       if (now) { playing = now; paintPlayer(now); }
     }
-    if (notify && !first) {
-      const fresh = LIB.list.filter((c) => !before.has(c.name)).sort((a, b) => b.mtime - a.mtime)[0];
-      if (fresh) {
-        toast(`${fresh.kind === "rec" ? "Gravação salva" : "Clipe salvo"}: ${fresh.title}`,
-          { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
-        katanaCut(fresh);
-      }
-    }
+    newsAnnounce();
   } catch (e) {
     toast(errText(e));
   }
@@ -898,7 +928,7 @@ async function loadLibrary(notify = false) {
 
 function clipCard(c) {
   const el = document.createElement("article");
-  el.className = "clip";
+  el.className = "clip" + (NEWS.set.has(c.name) ? " new" : "");
   el.dataset.name = c.name;
   el.tabIndex = 0;
   el.innerHTML = `
@@ -907,6 +937,7 @@ function clipCard(c) {
     <div class="foot"><button class="cf-main" type="button"></button><span class="sp"></span>
       <button class="cf-ico" type="button" data-act="discord" title="Copiar para o Discord (Ctrl+V na conversa)">${GICO.discord}</button>
       <button class="cf-ico" type="button" data-act="reveal" title="Mostrar na pasta">${GICO.folder}</button></div>`;
+  if (NEWS.set.has(c.name)) $(".thumb", el).append(Object.assign(document.createElement("span"), { className: "new-tag", textContent: "Novo" }));
   $(".dur", el).textContent = fmtDur(c.dur);
   $(".name", el).textContent = c.title;
   $(".name", el).title = c.title;
@@ -1126,8 +1157,8 @@ $("#lib-grid").addEventListener("mouseout", (e) => {
 // o Python avisa quando a janela some (bandeja/minimizada) ou volta
 window.katanaVisible = (on) => {
   PV.visible = !!on;
-  if (!on) { pvHoverEnd(); $$("video.pv").forEach(pvKill); }
-  else if (HERO.c) heroMedia(HERO.c);
+  if (!on) { pvHoverEnd(); $$("video.pv").forEach(pvKill); newsClear(); }
+  else { if (HERO.c) heroMedia(HERO.c); newsAnnounce(); }
 };
 $("#hero-play").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
 $("#hero-edit").addEventListener("click", () => HERO.c && openPlayer(HERO.c));
@@ -2060,7 +2091,9 @@ document.addEventListener("keydown", (e) => {
 
 window.addEventListener("pywebviewready", async () => {
   if (await api().page_ready()) return location.reload();   // 1ª vez: liga o player dos clipes e recarrega
-  render(await api().get_state());
+  const st = await api().get_state();
+  PV.visible = !!st.app.visible;                 // abriu escondido (início com o Windows): nada toca nem é anunciado
+  render(st);
   loadUpdate();
   await loadShare();
   loadLibrary();

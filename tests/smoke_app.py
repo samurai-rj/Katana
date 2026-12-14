@@ -296,6 +296,27 @@ def driver(app: kapp.App) -> None:
                   wait(lambda: js(app, "!document.querySelector('#ed-export').hidden && !document.querySelector('#pl-edit').hidden"), 3))
             js(app, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
             check("Esc fecha o clipe aberto", wait(lambda: js(app, "document.querySelector('#player').hidden"), 3))
+            # clipe salvo com a janela escondida (jogando): ao abrir, ele entra com o corte e a marca "Novo"
+            import shutil
+            js(app, "window.__lastCut = false")
+            app.hide()
+            time.sleep(0.5)
+            extra = kpaths.CLIPS / "Clipe 2099-01-01 00-00-00.mp4"
+            shutil.copy(mp4s[0], extra)
+            time.sleep(0.3)
+            app.show()
+            sel = f"[...document.querySelectorAll('#lib-grid .clip')].find(e => e.dataset.name === {json.dumps(extra.name)})"
+            newc = wait(lambda: js(app, f"(el => !!el && el.classList.contains('new') && !!el.querySelector('.new-tag'))({sel})"), 6)
+            check("clipe salvo com a janela fechada: ao abrir aparece com 'Novo' e o corte",
+                  newc and js(app, "window.__lastCut === true"), js(app, "document.querySelector('#toast').textContent"))
+            seen = wait(lambda: (app.config["app"].get("clips_seen") or 0) >= extra.stat().st_mtime - 1, 3)
+            check("o Katana lembra o último clipe visto", seen, app.config["app"].get("clips_seen"))
+            js(app, "katanaVisible(false)")
+            js(app, "katanaVisible(true)")
+            check("a marca 'Novo' some depois que a janela é escondida de novo",
+                  wait(lambda: js(app, f"(el => !!el && !el.classList.contains('new'))({sel})"), 3))
+            extra.unlink()
+            js(app, "loadLibrary()")
             info = js_call(app, "window.pywebview.api.share_info()")
             check("links: vem ligado, sem endereço de servidor na tela e nada é enviado sem clicar",
                   isinstance(info, dict) and info["on"] and "server" not in info and "links" not in info

@@ -91,6 +91,17 @@ class Api:
             disk = None
         return {"clips": clips, "folder": str(paths.CLIPS), "rev": library.rev(), "disk": disk}
 
+    def clips_seen(self, mtime=None):
+        """Até que clipe a pessoa já viu (o horário do mais novo, guardado na config). Os clipes depois
+        disso entram na galeria como "Novo", com o corte, na próxima vez que a janela abrir."""
+        a = self._app.config["app"]
+        if mtime is not None:
+            m = float(mtime)
+            if m > float(a.get("clips_seen") or 0):
+                a["clips_seen"] = m
+                self._app.config.save()
+        return a.get("clips_seen")
+
     def game_info(self, exe: str) -> dict:
         from .core import gameinfo
         return gameinfo.info(str(exe or ""))
@@ -273,6 +284,7 @@ class App:
             "app": {
                 "startup": startup.is_enabled(),
                 "open_on_start": bool(self.config["app"]["open_on_start"]),
+                "visible": bool(self.visible),
             },
             "paths": {"data": str(paths.DATA)},
             "library": {"rev": self._lib_rev()},
