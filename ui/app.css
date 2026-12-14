@@ -30,7 +30,10 @@ body {
   background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans);
   user-select: none; overflow: hidden;
   --accent: var(--red);
+  transition: --accent .3s;
 }
+/* a cor de destaque muda suave (vem do jogo/clipe em destaque); apagar continua sempre vermelho */
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #e5322d; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .sp { flex: 1; }
 @keyframes in { from { opacity: 0; } }

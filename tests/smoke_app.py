@@ -283,6 +283,8 @@ def driver(app: kapp.App) -> None:
             js(app, "katanaVisible(true)")
             check("janela de volta: o destaque volta a tocar",
                   wait(lambda: js(app, "!!document.querySelector('#hero-media video.pv')?.getAttribute('src')"), 4))
+            acc = wait(lambda: (lambda v: v.startswith("#") and v)(js(app, "document.body.style.getPropertyValue('--accent').trim()") or ""), 4)
+            check("cor de destaque definida pelo clipe em destaque (ou o vermelho padrão)", acc and len(acc) == 7, acc)
             # ver e editar na mesma tela: faixas no painel, régua de tempo, "Salvar" só depois de editar
             ntr = wait(lambda: js(app, "document.querySelectorAll('#ed-tracks .ed-track').length"), 4)
             check("clipe aberto já é o editor: faixas de som, régua e 'Salvar' escondido sem edição",

@@ -1006,7 +1006,7 @@ function renderHero() {
   const c = Arena.hero(LIB.list);
   $("#lib-hero").hidden = !c;
   HERO.c = c;
-  if (!c) { HERO.key = ""; return; }
+  if (!c) { HERO.key = ""; heroAccent(null); return; }
   const key = c.name + "|" + c.size + "|" + c.mtime + "|" + (c.link || "") + "|" + SHARE.on;
   if (key === HERO.key) return;
   const sameClip = HERO.key.startsWith(c.name + "|" + c.size + "|" + c.mtime + "|");
@@ -1029,10 +1029,19 @@ function renderHero() {
   if (sameClip) return;
   const media = $("#hero-media");
   media.style.backgroundImage = "";
-  thumbOf(c).then((u) => { if (HERO.c === c) { media.style.backgroundImage = `url("${u}")`; heroAccent(u); } }).catch(() => {});
+  thumbOf(c).then((u) => { if (HERO.c === c) { media.style.backgroundImage = `url("${u}")`; heroAccent(u); } })
+    .catch(() => heroAccent(""));
   heroMedia(c);
 }
-function heroAccent() {}                  // cor por jogo: Tarefa 5
+// cor por jogo: vem da miniatura do clipe em destaque (ou do ícone do jogo); escura/cinza → vermelho do Katana
+function heroAccent(src) {
+  const c = HERO.c;
+  const set = (x) => { if (HERO.c === c) document.body.style.setProperty("--accent", x || Arena.DEFAULT_ACCENT); };
+  if (!c) return set(null);
+  Arena.accentFromImage(src)
+    .then((x) => (x || !GAMEICON[c.game] ? x : Arena.accentFromImage(GAMEICON[c.game])))
+    .then(set, () => set(null));
+}
 
 // ------------------------------------------------------------ prévia viva (sem som; uma por vez; nada com a janela escondida)
 const PV = { visible: true, hoverEl: null, hoverTimer: 0 };
