@@ -244,6 +244,8 @@ def driver(app: kapp.App) -> None:
         hotkeys.simulate(cl._hid)
         check("atalho salva um MP4", wait(lambda: list(kpaths.CLIPS.glob("Clipe *.mp4")), 12),
               f"{[p.name for p in kpaths.CLIPS.glob('*')] if kpaths.CLIPS.exists() else '-'} erro={cl.save_error}")
+        cut = wait(lambda: js(app, "window.__lastCut === true"), 8)
+        check("salvar clipe: aviso com o corte de katana", cut, js(app, "document.querySelector('#toast').textContent"))
         mp4s = list(kpaths.CLIPS.glob("Clipe *.mp4"))
         if mp4s:
             pr = json.loads(subprocess.run([str(kpaths.FFPROBE), "-v", "error", "-show_streams", "-show_format", "-of", "json",

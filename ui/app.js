@@ -853,6 +853,21 @@ const GICO = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
 };
 
+// a assinatura do Katana: só quando um clipe NOVO chega (nunca ao abrir, filtrar ou recarregar a lista)
+function katanaCut(c) {
+  window.__lastCut = true;
+  const t = $("#toast");
+  t.classList.remove("cut");
+  void t.offsetWidth;                          // reinicia a animação se dois clipes chegarem em seguida
+  t.classList.add("cut");
+  setTimeout(() => t.classList.remove("cut"), 900);
+  const card = $$("#lib-grid .clip").find((el) => el.dataset.name === c.name);
+  if (card) {
+    card.classList.add("drop");
+    card.addEventListener("animationend", () => card.classList.remove("drop"), { once: true });
+  }
+}
+
 // notify: veio de um clipe novo salvo pelo atalho → avisa com "Ver"
 async function loadLibrary(notify = false) {
   try {
@@ -870,8 +885,11 @@ async function loadLibrary(notify = false) {
     }
     if (notify && !first) {
       const fresh = LIB.list.filter((c) => !before.has(c.name)).sort((a, b) => b.mtime - a.mtime)[0];
-      if (fresh) toast(`${fresh.kind === "rec" ? "Gravação salva" : "Clipe salvo"}: ${fresh.title}`,
-        { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
+      if (fresh) {
+        toast(`${fresh.kind === "rec" ? "Gravação salva" : "Clipe salvo"}: ${fresh.title}`,
+          { label: "Ver", fn: () => { go("library"); openPlayer(fresh); } });
+        katanaCut(fresh);
+      }
     }
   } catch (e) {
     toast(errText(e));
