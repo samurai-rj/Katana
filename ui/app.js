@@ -801,7 +801,7 @@ function renderModules(list, cats) {
 
 // ------------------------------------------------------------ biblioteca de clipes (galeria)
 const LIB = { rev: null, loaded: false, list: [], thumbs: new Map(), view: { type: "kind", v: "all" }, q: "", sort: "new",
-  disk: null };
+  disk: null, sel: new Set(), picking: false, anchor: null };
 const GAMEICON = {};                     // nome do jogo -> ícone (vem do jogo aberto na barra do topo)
 const fmtDur = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
@@ -872,7 +872,7 @@ function clipCard(c) {
   el.dataset.name = c.name;
   el.tabIndex = 0;
   el.innerHTML = `
-    <div class="thumb"><span class="play"></span><span class="kind" hidden></span><span class="lk" hidden>Link no ar</span><span class="dur"></span></div>
+    <div class="thumb"><button class="pick" type="button" data-act="pick" title="Selecionar"></button><span class="play"></span><span class="kind" hidden></span><span class="lk" hidden>Link no ar</span><span class="dur"></span></div>
     <div class="body"><div class="name"></div><div class="meta"></div></div>
     <div class="foot"><button class="cf-main" type="button"></button><span class="sp"></span>
       <button class="cf-ico" type="button" data-act="discord" title="Copiar para o Discord (Ctrl+V na conversa)">${GICO.discord}</button>
@@ -897,7 +897,7 @@ function clipCard(c) {
   const kd = $(".kind", el);
   kd.hidden = !KIND_LABEL[c.kind];
   kd.textContent = KIND_LABEL[c.kind] || "";
-  kd.className = "kind " + (c.kind || "");
+  kd.className = "kind k-" + (c.kind || "clip");
   const lk = $(".lk", el);
   lk.hidden = !(SHARE.on && c.link);
   if (c.link) lk.title = `${c.link} · ${fmtLeft(c.link_expires)}`;
@@ -911,6 +911,7 @@ function clipCard(c) {
     main.innerHTML = GICO.discord + "<span>Copiar para o Discord</span>";
     $('[data-act="discord"].cf-ico', el).remove();
   }
+  el.classList.toggle("sel", LIB.sel.has(c.name));
   const th = $(".thumb", el);
   const key = c.name + "|" + c.size + "|" + c.mtime;
   if (LIB.thumbs.has(key)) th.style.backgroundImage = `url("${LIB.thumbs.get(key)}")`;
@@ -1010,13 +1011,99 @@ function renderLibrary() {
   $("#lib-empty").hidden = LIB.list.length > 0;
   $("#lib-none").hidden = !LIB.list.length || shown.length > 0;
   $(".gal-tools").hidden = !LIB.list.length;
+  paintSel();
 }
+
+// ------------------------------------------------------------ selecionar vários (para apagar de uma vez)
+function paintSel() {
+  for (const n of [...LIB.sel]) if (!LIB.list.some((c) => c.name === n)) LIB.sel.delete(n);   // apagados por fora
+  const on = LIB.picking || LIB.sel.size > 0;
+  $("#page-library").classList.toggle("picking", on);
+  $("#sel-bar").hidden = !on;
+  $("#sel-start").hidden = on;
+  const n = LIB.sel.size;
+  $("#sel-count").textContent = n ? `${n} ${n === 1 ? "selecionado" : "selecionados"}` : "Clique nos clipes";
+  $("#sel-delete").disabled = !n;
+  $("#sel-delete").textContent = n ? `Apagar ${n}` : "Apagar";
+  const shown = LIB.shown || [];
+  $("#sel-all").textContent = shown.length && shown.every((c) => LIB.sel.has(c.name)) ? "Tirar todos" : "Selecionar todos";
+  $$("#lib-grid .clip").forEach((el) => el.classList.toggle("sel", LIB.sel.has(el.dataset.name)));
+}
+
+function togglePick(c, range) {
+  const shown = LIB.shown || [];
+  if (range && LIB.anchor) {                       // Shift+clique: do último marcado até este
+    const a = shown.findIndex((x) => x.name === LIB.anchor), b = shown.findIndex((x) => x.name === c.name);
+    if (a >= 0 && b >= 0) {
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) LIB.sel.add(shown[i].name);
+      return paintSel();
+    }
+  }
+  if (LIB.sel.has(c.name)) LIB.sel.delete(c.name);
+  else LIB.sel.add(c.name);
+  LIB.anchor = c.name;
+  paintSel();
+}
+
+function endPick() {
+  LIB.sel.clear();
+  LIB.picking = false;
+  LIB.anchor = null;
+  paintSel();
+}
+
+$("#sel-start").addEventListener("click", () => { LIB.picking = true; paintSel(); });
+document.addEventListener("keydown", (e) => {             // Esc: sai da seleção (se não tiver pergunta ou clipe aberto)
+  if (e.key !== "Escape" || !$("#dlg").hidden || playing || !(LIB.picking || LIB.sel.size)) return;
+  if (!$("#page-library").classList.contains("on")) return;
+  e.preventDefault();
+  endPick();
+});
+$("#sel-cancel").addEventListener("click", endPick);
+$("#sel-all").addEventListener("click", () => {
+  const shown = LIB.shown || [];
+  if (shown.every((c) => LIB.sel.has(c.name))) shown.forEach((c) => LIB.sel.delete(c.name));
+  else shown.forEach((c) => LIB.sel.add(c.name));
+  paintSel();
+});
+$("#sel-delete").addEventListener("click", async () => {
+  const pick = LIB.list.filter((c) => LIB.sel.has(c.name));
+  if (!pick.length) return;
+  const n = pick.length, links = pick.filter((c) => c.link).length;
+  const size = pick.reduce((a, c) => a + c.size, 0);
+  const what = n === 1 ? `"${pick[0].title}"` : `${n} clipes`;
+  const ok = await ask(`Apagar ${what}?`,
+    `${n === 1 ? "Ele vai" : "Eles vão"} para a Lixeira do Windows (${fmtSize(size)}; dá para recuperar de lá).` +
+    (links ? ` ${links === 1 ? (n === 1 ? "O link dele" : "1 deles tem link no ar: o link") : `${links} deles têm link no ar: os links`}` +
+      ` ${links === 1 ? "para" : "param"} de funcionar na hora.` : ""),
+    [{ label: "Cancelar", value: "" }, { label: n === 1 ? "Apagar" : `Apagar ${n}`, value: "del", cls: "danger-solid" }]);
+  if (ok !== "del") return;
+  const btn = $("#sel-delete");
+  btn.disabled = true;
+  try {
+    const r = await api().clips_delete(pick.map((c) => c.name));
+    if (playing && pick.some((c) => c.name === playing.name)) closePlayer();
+    endPick();
+    await loadLibrary();
+    toast(`${r.deleted} ${r.deleted === 1 ? "clipe foi" : "clipes foram"} para a Lixeira` +
+      (r.links ? ` · ${r.links === 1 ? "1 link apagado" : r.links + " links apagados"}` : "") +
+      (r.errors.length ? ` · ${r.errors.length} não ${r.errors.length === 1 ? "deu" : "deram"} (aberto em outro programa?)` : ""));
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $("#lib-grid").addEventListener("click", (e) => {
   const el = e.target.closest(".clip");
   const c = el && LIB.list.find((x) => x.name === el.dataset.name);
   if (!c) return;
   const act = e.target.closest("[data-act]");
+  if ((act && act.dataset.act === "pick") || e.ctrlKey || e.shiftKey || ((LIB.picking || LIB.sel.size) && !act)) {
+    e.stopPropagation();
+    return togglePick(c, e.shiftKey);
+  }
   if (act) {
     e.stopPropagation();
     if (act.dataset.act === "share") shareClip(c, act);
@@ -1365,12 +1452,13 @@ edV().addEventListener("error", () => {
 
 async function clipAct(c, act, btn) {
   let arg = null;
-  if (act === "delete" && !confirm(`Excluir "${c.title}"?\n\nO clipe vai para a Lixeira (dá para recuperar de lá).` +
-    (c.link ? "\n\nO link continua no ar até sumir sozinho; se quiser tirar antes, use \"Apagar link\" primeiro." : ""))) return;
+  if (act === "delete" && await ask(`Apagar "${c.title}"?`, "O clipe vai para a Lixeira do Windows (dá para recuperar de lá)." +
+    (c.link ? " O link dele para de funcionar na hora." : ""),
+    [{ label: "Cancelar", value: "" }, { label: "Apagar", value: "del", cls: "danger-solid" }]) !== "del") return;
   if (btn) btn.disabled = true;
   try {
     await api().clip_action(c.name, act, arg);
-    if (act === "delete") { closePlayer(); toast("Clipe enviado para a Lixeira"); }
+    if (act === "delete") { closePlayer(); toast("Clipe enviado para a Lixeira" + (c.link ? " · link apagado" : "")); }
     if (act !== "reveal") await loadLibrary();
   } catch (err) {
     toast(errText(err));

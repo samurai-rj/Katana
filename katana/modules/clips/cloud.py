@@ -13,11 +13,13 @@ import logging
 import os
 import secrets
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from ...core import paths
 from ...core.config import Config
 from . import library, share
 
@@ -69,7 +71,7 @@ def clip_key(p) -> str:
 def live(config: Config, key: str) -> dict | None:
     srv = server(config)
     return next((x for x in reversed(cfg(config)["links"]) if x.get("key") == key and x.get("done")
-                 and x.get("server") == srv and x.get("expires", 0) > time.time() + 60), None)
+                 and not x.get("gone") and x.get("server") == srv and x.get("expires", 0) > time.time() + 60), None)
 
 
 def mark(config: Config, clips: list[dict]) -> None:
@@ -91,7 +93,8 @@ def links(config: Config) -> list[dict]:
     if len(alive) != len(s["links"]):
         s["links"] = alive
         config.save()
-    return [{k: x[k] for k in ("id", "url", "title", "expires", "created", "size")} for x in reversed(alive)]
+    return [{k: x[k] for k in ("id", "url", "title", "expires", "created", "size")} for x in reversed(alive)
+            if not x.get("gone")]
 
 
 # ---------------------------------------------------------------- HTTP
@@ -213,6 +216,83 @@ def delete_link(config: Config, lid: str) -> None:
             raise
     s["links"] = [x for x in s["links"] if x["id"] != lid]
     config.flush()
+
+
+# ---------------------------------------------------------------- clipe apagado = link apagado
+# Igual ao Medal: o link vive enquanto o clipe existe no PC. Apagou pelo Katana -> o link sai na hora.
+# Apagou pelo Explorer (ou tirou da pasta) -> sai quando o Katana notar que o arquivo sumiu há 2 min
+# (a folga evita apagar o link de um clipe que só está sendo movido/salvo de novo).
+MISSING_GRACE = 120.0
+_sweep_lock = threading.Lock()
+
+
+def _alive_recs(s: dict) -> list[dict]:
+    now = time.time()
+    return [x for x in s["links"] if x.get("expires", 0) > now]
+
+
+def forget(config: Config, keys: set[str]) -> int:
+    """O clipe destas chaves foi apagado: marca os links dele para sumir e apaga no servidor (em segundo plano).
+    Devolve quantos links estavam no ar."""
+    s = cfg(config)
+    hit = [x for x in _alive_recs(s) if x.get("key") in keys]
+    if not hit:
+        return 0
+    for x in hit:
+        x["gone"] = True                        # se a internet falhar agora, a faxina tenta de novo depois
+    config.flush()
+    threading.Thread(target=_drop, args=(config, [x["id"] for x in hit]), name="links-drop", daemon=True).start()
+    return sum(1 for x in hit if x.get("done"))
+
+
+def _drop(config: Config, ids: list[str]) -> None:
+    for lid in ids:
+        try:
+            delete_link(config, lid)
+            log.info("link apagado junto com o clipe: %s", lid)
+        except ValueError:
+            pass                                 # já saiu da lista
+        except Exception as e:  # noqa: BLE001
+            log.warning("não deu para apagar o link %s agora (tenta de novo depois): %s", lid, e)
+
+
+def sweep(config: Config) -> None:
+    """Confere os links contra os arquivos da pasta: link de clipe que sumiu do PC é apagado (ver acima)."""
+    if not _sweep_lock.acquire(blocking=False):
+        return
+    try:
+        s = cfg(config)
+        recs = _alive_recs(s)
+        if not recs or not paths.CLIPS.is_dir():     # pasta fora do lugar (disco desligado?): não mexe em nada
+            return
+        present = set()
+        for p in paths.CLIPS.iterdir():
+            if p.suffix.lower() == ".mp4" and not p.name.startswith("~"):
+                try:
+                    present.add(clip_key(p))
+                except OSError:
+                    pass
+        now, drop, changed = time.time(), [], False
+        for x in recs:
+            if x.get("key") in present:
+                if x.pop("missing_since", None) is not None or x.pop("gone", None) is not None:
+                    changed = True               # voltou (da Lixeira, por exemplo): o link fica
+                continue
+            if x.get("gone") or now - x.setdefault("missing_since", now) >= MISSING_GRACE:
+                drop.append(x["id"])
+            changed = True
+        if changed:
+            config.flush()
+        if drop:
+            _drop(config, drop)
+    except Exception:  # noqa: BLE001
+        log.debug("faxina dos links", exc_info=True)
+    finally:
+        _sweep_lock.release()
+
+
+def sweep_soon(config: Config) -> None:
+    threading.Thread(target=sweep, args=(config,), name="links-sweep", daemon=True).start()
 
 
 def copy_text(text: str) -> None:

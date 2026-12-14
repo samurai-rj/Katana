@@ -82,6 +82,7 @@ class Api:
         clips = library.list_clips()
         if cloud.server(self._app.config):
             cloud.mark(self._app.config, clips)         # "link" nos clipes que já estão no ar
+        cloud.sweep_soon(self._app.config)              # clipe apagado pelo Explorer: o link dele sai também
         try:
             du = shutil.disk_usage(paths.CLIPS if paths.CLIPS.exists() else paths.CLIPS.parent)
             disk = {"total": du.total, "free": du.free}
@@ -97,10 +98,31 @@ class Api:
         from .modules.clips import library
         return library.thumb(name)
 
+    def clips_delete(self, names: list) -> dict:
+        """Apaga vários clipes (vão para a Lixeira). Os links deles param de funcionar na hora."""
+        from .modules.clips import cloud, library
+        keys, done, errors = set(), 0, []
+        for name in names or []:
+            try:
+                p = library._clip(str(name))
+                k = cloud.clip_key(p)
+                library.delete(str(name))
+                keys.add(k)
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{name}: {e}")
+        links = cloud.forget(self._app.config, keys) if keys else 0
+        if errors:
+            log.warning("apagar em massa: %d de %d não foram: %s", len(errors), len(names or []), errors[:3])
+        return {"deleted": done, "links": links, "errors": errors}
+
     def clip_action(self, name: str, act: str, arg=None):
         from .modules.clips import library
         if act == "delete":
-            library.delete(name)
+            r = self.clips_delete([name])
+            if r["errors"]:
+                raise RuntimeError(r["errors"][0].split(": ", 1)[-1])
+            return r
         elif act == "rename":
             return library.rename(name, arg)
         elif act == "reveal":
