@@ -24,6 +24,7 @@ from ...core.modules import Module
 log = logging.getLogger("katana.gamemode")
 
 POLL = 2.0
+RETRY = 30.0                       # segundos entre tentativas de retomar um programa que não voltou
 ACTIONS = (("fps_overlay", "overlay", "Overlay de FPS"), ("clips", "clips", "Clipes"))
 
 
@@ -101,6 +102,7 @@ class GameMode(Module):
         self._lock = threading.RLock()
         self.last = ""                 # resumo do último jogo (status)
         self._apps_cache: tuple[float, list] = (0.0, [])
+        self._retry_at = 0.0           # próxima tentativa de retomar o que falhou
 
     # ------------------------------------------------------------ opções
     def _opt(self, key, default):
@@ -155,6 +157,10 @@ class GameMode(Module):
                 if not self.alive(self.session["pid"]):
                     self._end(f"{self.session['name']} fechou")
                 return
+            p = self.cfg.get("pending")
+            if p and p.get("paused") and time.monotonic() >= self._retry_at:
+                self._end("tentando retomar de novo")   # retomar falhou antes: tenta de novo
+                return
             games = self._games()
             off = {k for k, v in games.items() if not v.get("on", True)}
             g = self.detect(set(games) - off, off)
@@ -202,7 +208,9 @@ class GameMode(Module):
             except Exception as e:  # noqa: BLE001
                 log.warning("modo jogo: perfil não aplicado: %s", e)
                 s["notes"].append("perfil não trocou")
+        stuck = [e for e in (self.cfg.get("pending") or {}).get("paused") or []]   # de antes, que não voltaram
         self._pause_apps(s)
+        s["paused"] += [e for e in stuck if all(e["pid"] != x["pid"] for x in s["paused"])]
         self.cfg["pending"] = {k: s[k] for k in ("name", "turned_on", "audio", "applied", "paused")}
         self.config.flush()                             # na hora: se o Katana cair agora, dá para desfazer
         if s["paused"]:
@@ -246,7 +254,17 @@ class GameMode(Module):
                 except Exception as e:  # noqa: BLE001
                     kept = f"não voltei o som ({e})"
                     log.warning("modo jogo: %s", kept)
-            self.cfg.pop("pending", None)
+            left = s.get("paused") or []
+            if left:                                    # não retomou: continua anotado (tick tenta de novo; e ao abrir)
+                self.cfg["pending"] = {"name": s.get("name", ""), "turned_on": [], "audio": None, "applied": None,
+                                       "paused": left, "retry": True}
+                self._retry_at = time.monotonic() + RETRY
+                if not s.get("retry"):
+                    names = _join(sorted({_app_name(e["name"]) for e in left}))
+                    notify.show(f"Modo Jogo: não consegui retomar {names}. Vou tentar de novo sozinho; "
+                                "se continuar travado, feche e abra o programa.")
+            else:
+                self.cfg.pop("pending", None)
             self.config.flush()
             self.session = None
             self.last = f"{why}: " + (("voltou " + ", ".join(undone)) if undone else "nada para desfazer") + \
@@ -332,9 +350,10 @@ class GameMode(Module):
         log.info("modo jogo: pausou %s; falhou %s", info, fails)
 
     def _resume(self, s: dict) -> list[str]:
-        """Retoma o que o Modo Jogo pausou (só o MESMO processo: confere a hora em que ele abriu)."""
+        """Retoma o que o Modo Jogo pausou (só o MESMO processo: confere a hora em que ele abriu).
+        O que não deu para retomar FICA em s["paused"]: quem chamou anota e tenta de novo depois."""
         import psutil
-        back = []
+        back, left = [], []
         for e in s.get("paused") or []:
             try:
                 pr = psutil.Process(e["pid"])
@@ -348,7 +367,8 @@ class GameMode(Module):
                 continue
             except Exception as ex:  # noqa: BLE001
                 log.warning("modo jogo: não retomou %s (%s): %s", e["name"], e["pid"], ex)
-        s["paused"] = []
+                left.append(e)
+        s["paused"] = left
         if back:
             log.info("modo jogo: retomou %s", back)
         return back
@@ -477,7 +497,7 @@ class GameMode(Module):
                     back = self._resume(self.session)
                     self.session["paused_text"] = f"retomou {_join(back)} antes do fim" if back else ""
                     if self.cfg.get("pending"):
-                        self.cfg["pending"]["paused"] = []
+                        self.cfg["pending"]["paused"] = list(self.session["paused"])   # o que falhou continua
                         self.config.flush()
         elif key == "forget":
             k = str(value)

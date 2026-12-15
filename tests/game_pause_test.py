@@ -195,6 +195,32 @@ try:
     check("se o Windows não deixar pausar, avisa e não marca como pausado",
           not sess["paused"] and sess["pause_fail"] and "o Windows não deixa" in sess["pause_fail"][0], sess["pause_fail"])
     g._resume(sess)
+
+    # ---- retomar falhou: não pode esquecer o programa congelado
+    reg.set_enabled("game_mode", True)
+    GAME["now"] = (9996, "FiveM_b3889_GTAProcess.exe")
+    GAME["alive"].add(9996)
+    g.tick()
+    check("(pausou no jogo)", busy(a1) < 0.01 and len(g.session["paused"]) >= 2)
+    orig_r, shown = suspend.resume, []
+    suspend.resume = lambda pid: (_ for _ in ()).throw(OSError(5, "acesso negado agora"))
+    orig_show = gm.notify.show
+    gm.notify.show = lambda msg: shown.append(msg)
+    GAME["alive"].discard(9996)
+    GAME["now"] = None
+    g.tick()
+    pend = cfg.module("game_mode").get("pending") or {}
+    check("jogo fechou mas retomar falhou: o programa continua anotado para retomar",
+          g.session is None and len(pend.get("paused") or []) >= 2, pend)
+    check("e avisa que não conseguiu retomar", any("não consegui retomar" in m for m in shown), shown)
+    suspend.resume = orig_r
+    g._retry_at = 0
+    g.tick()
+    check("na tentativa seguinte retoma de verdade e limpa o pendente",
+          busy(a1) > 0.05 and busy(a2) > 0.05 and busy(a3) > 0.05 and "pending" not in cfg.module("game_mode"),
+          cfg.module("game_mode").get("pending"))
+    gm.notify.show = orig_show
+    reg.stop_all()
 finally:
     for p in kids:
         try:
