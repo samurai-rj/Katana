@@ -2,11 +2,13 @@
 <h1 align="center">Katana</h1>
 <p align="center"><b>Ferramentas afiadas para quem joga e faz call no PC.</b><br>Gratuito, em português e de código aberto.</p>
 
+<p align="center"><img src="docs/katana-demo.gif" width="640" alt="Ctrl+Alt+F9 no meio do jogo: o Katana avisa &quot;Clipe salvo&quot; e o clipe aparece na galeria"></p>
+
 ## ⬇️ Baixar
 
-Pegue o **`Katana-Setup-v0.6.2.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Depois de instalado, o próprio Katana avisa quando sai versão nova: um clique em **Atualizar** baixa o instalador oficial daqui, confere o SHA-256, fecha, atualiza e abre de novo.
+Pegue o **`Katana-Setup-v0.7.0.exe`** na página de [Releases](https://github.com/samurai-rj/Katana/releases) e abra. Ele instala o Katana (sem pedir administrador) e, se você quiser, o VB-Cable do Microfone Limpo. Depois de instalado, o próprio Katana avisa quando sai versão nova: um clique em **Atualizar** baixa o instalador oficial daqui, confere o SHA-256, fecha, atualiza e abre de novo.
 
-Prefere sem instalar? Pegue o **`Katana-v0.6.2-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
+Prefere sem instalar? Pegue o **`Katana-v0.7.0-windows.zip`**, extraia a pasta e abra **`Katana.exe`**.
 
 > Se o Windows mostrar "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**. Acontece com todo programa novo sem certificado pago; o código está todo aqui e o SHA-256 de cada arquivo está no Release.
 
