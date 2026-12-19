@@ -107,6 +107,40 @@ check("Lixeira do Windows: só leitura do tamanho", isinstance(sc.recycle_bin(),
 
 subprocess.run(["cmd", "/c", "rmdir", str(junction)], capture_output=True)
 
+# ------------------------------------------------------------ a corrida da auditoria (scan.py, apagar)
+# Entre conferir o caminho e apagar, outro programa troca uma pasta de dentro da limpeza por uma junção para fora.
+# A troca acontece na conferência de idade (time.time), que vem logo depois da conferência do caminho.
+outside = mk(T / "precioso2" / "vitima.bin", 321, 10)
+swap_dir = base["TEMP"] / "troca"
+inside = mk(swap_dir / "vitima.bin", 321, 10)
+race = sc.Item("troca", "Teste da troca", "", "", [base["TEMP"]], min_age=1)
+race.files = [inside]
+
+
+class _SwapClock:
+    def __init__(self):
+        self.done = False
+
+    def time(self):
+        if not self.done:
+            self.done = True
+            os.rename(swap_dir, base["TEMP"] / "troca-original")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(swap_dir), str(outside.parent)], capture_output=True)
+        return time.time()
+
+
+real_time = sc.time
+sc.time = _SwapClock()
+try:
+    sc.clean(race, recycled.append)
+finally:
+    sc.time = real_time
+check("troca armada (a pasta virou junção para fora no meio da limpeza)",
+      bool(os.stat(swap_dir, follow_symlinks=False).st_file_attributes & 0x400))
+check("corrida: arquivo FORA da limpeza não é apagado mesmo com a troca no meio",
+      outside.exists() and outside.read_bytes() == b"x" * 321)
+subprocess.run(["cmd", "/c", "rmdir", str(swap_dir)], capture_output=True)
+
 # ------------------------------------------------------------ o módulo inteiro (Analisar -> marcar -> Limpar)
 print("\n— módulo —")
 M = Path(tempfile.mkdtemp(prefix="katana-clean-mod-"))

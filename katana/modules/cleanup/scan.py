@@ -226,9 +226,11 @@ def clean(it: Item, to_recycle: Callable[[Path], None]) -> tuple[int, int, int]:
                 continue                                # voltou a ser usado depois da análise
             size = st.st_size
             if it.recycle:
-                to_recycle(p)
-            else:
-                os.remove(p)
+                if not _still_inside(p, allowed):       # confere de novo pelo arquivo aberto, logo antes
+                    continue
+                to_recycle(p)                           # (Lixeira: mesmo se algo mudar depois, dá para recuperar)
+            elif not _delete_inside(p, allowed):
+                continue                                # o caminho real saiu das pastas do item: não apaga
             freed += size
             done += 1
             emptied.add(p.parent)
@@ -240,6 +242,88 @@ def clean(it: Item, to_recycle: Callable[[Path], None]) -> tuple[int, int, int]:
         for root in it.roots:                           # pastas que ficaram vazias (mantém a raiz)
             _drop_empty_dirs(root, it.min_age, emptied)
     return freed, done, busy
+
+
+# ------------------------------------------------------------ apagar pelo arquivo aberto (sem corrida)
+# Conferir o caminho e depois apagar pelo NOME deixa uma brecha: no meio, outro programa troca uma pasta por uma
+# junção para fora, e o apagar segue a junção. Aqui o arquivo é aberto uma vez, o caminho REAL é lido do próprio
+# arquivo aberto e, se estiver dentro das pastas do item, o apagar é pedido nesse mesmo arquivo aberto.
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.CreateFileW.restype = ctypes.c_void_p
+_k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                             ctypes.c_uint32, ctypes.c_void_p]
+_k32.GetFinalPathNameByHandleW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+_k32.GetFileAttributesW.restype = ctypes.c_uint32
+_k32.SetFileInformationByHandle.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+_k32.CloseHandle.argtypes = [ctypes.c_void_p]
+_DELETE, _READ_ATTR = 0x00010000, 0x80
+_SHARE_ALL = 0x1 | 0x2 | 0x4
+_OPEN_EXISTING = 3
+_OPEN_REPARSE, _BACKUP = 0x00200000, 0x02000000
+_BAD = ctypes.c_void_p(-1).value
+_FILE_DISPOSITION_INFO = 4
+
+
+class _ByHandle(ctypes.Structure):
+    # BY_HANDLE_FILE_INFORMATION: as 3 datas (FILETIME) são pares de DWORD, sem alinhamento de 8 bytes
+    _fields_ = [("attrs", ctypes.c_uint32), ("times", ctypes.c_uint32 * 6), ("serial", ctypes.c_uint32), ("size_hi", ctypes.c_uint32), ("size_lo", ctypes.c_uint32),
+                ("links", ctypes.c_uint32), ("idx_hi", ctypes.c_uint32), ("idx_lo", ctypes.c_uint32)]
+
+
+_k32.GetFileInformationByHandle.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ByHandle)]
+
+
+def _open(p: Path, access: int) -> int:
+    h = _k32.CreateFileW(str(p), access, _SHARE_ALL, None, _OPEN_EXISTING, _OPEN_REPARSE | _BACKUP, None)
+    if h in (None, _BAD):
+        err = ctypes.get_last_error()
+        if err in (2, 3):                               # não existe mais
+            raise FileNotFoundError(str(p))
+        raise OSError(err, "não deu para abrir", str(p))  # em uso / sem permissão
+    return h
+
+
+def _real_inside(h: int, allowed: list[Path]) -> bool:
+    """O arquivo aberto é um arquivo comum (não pasta, não atalho) e o caminho real dele está dentro de allowed."""
+    info = _ByHandle()
+    if not _k32.GetFileInformationByHandle(h, ctypes.byref(info)):
+        return False
+    if info.attrs & (stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        return False
+    buf = ctypes.create_unicode_buffer(32768)
+    n = _k32.GetFinalPathNameByHandleW(h, buf, len(buf), 0)
+    if not n or n >= len(buf):
+        return False
+    real = buf.value
+    if real.startswith("\\\\?\\UNC\\"):
+        real = "\\\\" + real[8:]
+    elif real.startswith("\\\\?\\"):
+        real = real[4:]
+    rp = Path(real)
+    return any(rp == r or r in rp.parents for r in allowed)
+
+
+def _still_inside(p: Path, allowed: list[Path]) -> bool:
+    h = _open(p, _READ_ATTR)
+    try:
+        return _real_inside(h, allowed)
+    finally:
+        _k32.CloseHandle(h)
+
+
+def _delete_inside(p: Path, allowed: list[Path]) -> bool:
+    """Apaga p se o caminho real (lido do arquivo já aberto) está dentro de allowed. False = não apagou (fora)."""
+    h = _open(p, _DELETE | _READ_ATTR)
+    try:
+        if not _real_inside(h, allowed):
+            log.warning("Faxina: %s aponta para fora das pastas de limpeza; não apagou", p)
+            return False
+        flag = ctypes.c_ubyte(1)                        # FILE_DISPOSITION_INFO.DeleteFile = TRUE
+        if not _k32.SetFileInformationByHandle(h, _FILE_DISPOSITION_INFO, ctypes.byref(flag), 1):
+            raise OSError(ctypes.get_last_error(), "o Windows não deixou apagar", str(p))
+        return True                                     # sai de vez quando o arquivo é fechado (abaixo)
+    finally:
+        _k32.CloseHandle(h)
 
 
 def _drop_empty_dirs(root: Path, min_age: float, emptied: set[Path]) -> None:
